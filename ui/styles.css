@@ -452,7 +452,17 @@ textarea.input { height: auto; padding: 10px 12px; }
 .swipe-card .facts dt { color: var(--muted); }
 .swipe-card .facts { align-items: center; }
 .swipe-card .facts dd { margin: 0; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.suggestion { margin-top: auto; padding: 20px; border: 1px solid transparent; border-radius: 20px; background: var(--accent-soft); }
+.suggestion { margin-top: auto; }
+.jev-pick, .suggestion.none { padding: 20px; border: 1px solid transparent; border-radius: 20px; }
+/* Suggestions are a single choice: the pressed one is what Accept applies. */
+.jev-pick, .jev-options button { border-color: color-mix(in srgb, var(--jev) 35%, transparent); background: color-mix(in srgb, var(--jev) 6%, transparent); cursor: pointer; transition: background 0.15s, border-color 0.15s, box-shadow 0.15s; }
+.jev-pick[aria-pressed="true"], .jev-options button[aria-pressed="true"] { border-color: var(--jev); background: color-mix(in srgb, var(--jev) 20%, transparent); box-shadow: inset 0 0 0 1px var(--jev); }
+.jev-pick { display: block; width: 100%; color: var(--ink); font: inherit; text-align: left; }
+.jev-pick > span { display: block; }
+.jev-pick > .upper { color: var(--jev); }
+.jev-pick > .tiny { margin-top: 6px; }
+.jev-pick .conf { background: color-mix(in srgb, var(--jev) 22%, transparent); }
+.jev-pick .conf > span { display: block; height: 100%; border-radius: 3px; background: var(--jev); }
 .suggestion .cat { font-size: 25px; font-weight: 750; letter-spacing: -0.015em; color: var(--ink); }
 .suggestion.none { background: var(--surface-2); }
 @media (max-width: 699.98px) {
@@ -461,11 +471,10 @@ textarea.input { height: auto; padding: 10px 12px; }
   .swipe-card .payee { font-size: 23px; }
   .swipe-card .facts { gap: 8px 14px; margin-top: 14px; font-size: 15px; }
   .review-entity, .review-entity-select, .review-note { min-height: 40px; }
-  .suggestion { padding: 14px 16px; border-radius: 18px; }
+  .jev-pick, .suggestion.none { padding: 14px 16px; border-radius: 18px; }
   .suggestion .cat { font-size: 21px; }
 }
 .conf { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); overflow: hidden; margin-top: 10px; }
-.conf > div { height: 100%; background: var(--accent); border-radius: 3px; }
 .review-entity { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
 .review-entity > svg { width: 18px; height: 18px; }
 .review-entity-select, .review-note { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 600; }
@@ -477,7 +486,7 @@ textarea.input { height: auto; padding: 10px 12px; }
 .jev-or { flex: none; margin-right: 2px; }
 .jev-options button {
   display: inline-flex; flex: none; align-items: center; gap: 8px; height: 42px; padding: 0 14px;
-  border: 1.5px solid; border-radius: 12px; font: inherit; font-size: 15px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer;
+  border-width: 1.5px; border-style: solid; border-radius: 12px; color: var(--jev); font: inherit; font-size: 15px; font-weight: 700; line-height: 1; white-space: nowrap; cursor: pointer;
 }
 .jev-options button .catname { gap: 7px; }
 .jev-options button .pct { color: var(--muted); font-weight: 650; font-size: 13px; }

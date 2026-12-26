@@ -21,6 +21,7 @@ const queue: Item[] = [
   { wmma_id: "W3", jev_choices: [], date: "2026-03-10", payee: "MYSTERY CO", amount_cents: -1000, account: "Assets:Checking:Main", entity: "personal", reason: "jev not configured" },
   { wmma_id: "W4", jev_choices: [{ account: "Expenses:Food:Groceries", probability: 0.6 }], date: "2026-03-16", payee: "GROCER #14", amount_cents: -7000, account: "Assets:Checking:Main", entity: "personal", reason: "low confidence" },
   { wmma_id: "W5", jev_choices: [{ account: "Expenses:Food:Groceries", probability: 0.55 }], date: "2026-03-20", payee: "GROCER #15", amount_cents: -8000, account: "Assets:Checking:Main", entity: "personal", reason: "low confidence" },
+  { wmma_id: "W0", jev_choices: [{ account: "Expenses:Shopping", probability: 0.8 }, { account: "Expenses:Food:Dining", probability: 0.1 }], date: "2026-03-01", payee: "CORNER CAFE", amount_cents: -900, account: "Assets:Checking:Main", entity: "personal", reason: "low confidence" },
 ];
 
 const posts: Array<{ id: string; account: string }> = [];
@@ -40,7 +41,7 @@ beforeAll(() => {
       posts.push({ id: m[1]!, account });
       // The 3rd grocery accept teaches a rule that also sorts W5.
       const groceries = posts.filter((p) => p.account === "Expenses:Food:Groceries").length;
-      const learned = groceries === 3;
+      const learned = account === "Expenses:Food:Groceries" && groceries === 3;
       return Response.json({
         item: { wmma_id: m[1], status: "accepted", chosen: account },
         ruleCreated: learned ? { match: { payeeKey: "grocer" }, target_account: account } : null,
@@ -103,8 +104,8 @@ describe("swipe review on a phone", () => {
     // Newest first; everything here is from March, so the current milestone is "This year".
     expect(top()).toContain("GROCER #15");
     expect(text()).toContain("Jev suggests");
-    expect($(".quest-title")!.textContent).toBe("5 to clear · This year");
-    expect($(".quest-bar-label")!.textContent).toBe("0/5");
+    expect($(".quest-title")!.textContent).toBe("6 to clear · This year");
+    expect($(".quest-bar-label")!.textContent).toBe("0/6");
 
     // 1. Swipe left: decide later. Nothing is sent; the card goes to the back of the deck.
     swipe(topCard()!, -180);
@@ -116,8 +117,8 @@ describe("swipe review on a phone", () => {
 
     // 2. Swipe right: accept Jev's pick.
     swipe(topCard()!, 180);
-    await until(() => posts.length === 1 && $(".quest-bar-label")!.textContent === "1/5");
-    expect($(".quest-left")!.textContent).toBe("4");
+    await until(() => posts.length === 1 && $(".quest-bar-label")!.textContent === "1/6");
+    expect($(".quest-left")!.textContent).toBe("5");
     expect(posts[0]).toEqual({ id: "W4", account: "Expenses:Food:Groceries" });
 
     // 3. A short drag springs back without doing anything.
@@ -145,10 +146,37 @@ describe("swipe review on a phone", () => {
 
     // 6. Third grocery accept teaches a rule that also sorts the card set aside for later.
     await until(() => top().includes("$50.00"));
-    swipe(topCard()!, 200);
+    //    Tapping a suggestion only selects it; Accept or a swipe applies whichever is selected.
+    const best = () => topCard()!.querySelector(".jev-pick") as HTMLButtonElement;
+    const other = () => topCard()!.querySelector(".jev-options button") as HTMLButtonElement;
+    const pressed = (b: HTMLElement) => b.getAttribute("aria-pressed") === "true";
+    expect([pressed(best()), pressed(other())]).toEqual([true, false]);
+    other().click();
+    await until(() => pressed(other()));
+    expect(pressed(best())).toBe(false);
+    expect($(".round.yes")!.getAttribute("aria-label")).toBe("Accept Restaurants & Bars");
+    await new Promise((r) => setTimeout(r, 300));
+    expect(posts.length).toBe(3);
+    swipe(best(), 0); // a tap: the card captures the pointer, so there may be no click
+    await until(() => pressed(best()));
+    expect(pressed(other())).toBe(false);
+    expect(posts.length).toBe(3);
+    swipe(best(), 200);
+    await until(() => top().includes("CORNER CAFE"));
+    expect(posts[3]).toEqual({ id: "W1", account: "Expenses:Food:Groceries" });
+    expect(text()).toContain("Learned: “grocer” → Groceries · 1 more sorted");
+
+    // 7. Accept applies the highlighted alternative, not Jev's top pick.
+    expect(pressed(best())).toBe(true);
+    other().click();
+    await until(() => pressed(other()));
+    expect(posts.length).toBe(4);
+    ($(".round.yes") as HTMLButtonElement).click();
+    await until(() => posts.length === 5);
+    expect(posts[4]).toEqual({ id: "W0", account: "Expenses:Food:Dining" });
     await until(() => text().includes("All caught up"));
-    expect(posts.map((p) => p.id)).toEqual(["W4", "W3", "W2", "W1"]);
-    expect(text()).toContain("5 sorted");
+    expect(posts.map((p) => p.id)).toEqual(["W4", "W3", "W2", "W1", "W0"]);
+    expect(text()).toContain("6 sorted");
     expect(text()).toContain("1 new rule learned");
     expect(text()).toContain("Learned: “grocer” → Groceries · 1 more sorted");
     await until(() => text().includes("Inbox zero!")); // milestone celebration
