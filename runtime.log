@@ -1,0 +1,20 @@
+PASS  no separate Subscriptions page in the sidebar
+PASS  filter shows subscriptions only  [PLANET GYM, SPOTIFY USA, STREAMFLIX, AMAZON PRIME MEMBERSHIP, PUZZLE CLUB]
+PASS  false positive cleared
+PASS  undo brings it back
+PASS  correction and filter survive reload
+PASS  still under Expenses
+PASS  missed series marked
+PASS  restore from the hidden list
+PASS  undetected merchant added  [NEWMAG ANNUAL PLAN]
+PASS  calendar works with the filter
+PASS  phone 390px: everything on screen
+PASS  phone 320px: everything on screen
+PASS  phone: row menu on screen
+PASS  DOMAINREG and PLANNERAPP not detected on their own
+PASS  yearly suggested despite varying amounts
+PASS  DOMAINREG switched on  [Yearly · next Nov 22, 2027]
+PASS  both listed under Subscriptions
+PASS  phone: switch reflects the saved state
+PASS  no uncaught page errors
+ALL PASSED
