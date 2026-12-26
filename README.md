@@ -102,7 +102,7 @@ only to migrate secrets from older deployments.
 Open `https://wmma.<your-tailnet>.ts.net` on your phone or computer (add it to your home screen for an app-like feel).
 
 - **Home**: net worth with trend, this month's income and spending, spending donut, income vs spending, recent activity
-- **Review**: the swipe game. Swipe right to accept Jev's pick, left to choose another category (keyboard: → / ← / S). The 3rd accept of a payee teaches a rule
+- **Review**: the swipe game. Jev's top pick starts out selected; tap another suggestion to select it instead. Swipe right (or Accept) to apply the selected one, left to decide later, or tap Other for the full category list (keyboard: → / ← / ↓). The 3rd accept of a payee teaches a rule
 - **Activity**: search and filter transactions; tap one to change category, entity or memo, or split it
 - **Reports**: P&L, cash-flow Sankey, budget vs actual with rollover (tap a category to set its budget), net worth, spending, 12-month trend
 - **Accounts**, **Imports** (upload QFX / bank CSV / YNAB CSV / REI Hub, sync SimpleFIN or YNAB, resolve possible duplicates), **Settings** (Jev key, appearance)

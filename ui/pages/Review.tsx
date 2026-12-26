@@ -1,6 +1,7 @@
 /**
  * Swipe game for the review queue (SPEC §9): one card per transaction with
- * Jev's top pick. Swipe right = accept. Swipe left = decide later (the card
+ * Jev's top pick selected. Tapping another suggestion only selects it.
+ * Swipe right or Accept = accept the selected one. Swipe left = decide later (the card
  * goes to the back of the deck). The middle button picks another category.
  * Newest transactions come first, so the milestones (today, this week, …)
  * clear one after another; accepts feed the 3-swipe rule learning on the server.
@@ -74,12 +75,14 @@ export function Review() {
   const [streak, setStreak] = useState(0);
   const [celebrate, setCelebrate] = useState<{ title: string; badge: string; key: number } | null>(null);
   const [picker, setPicker] = useState(false);
+  /** The suggestion tapped on the current card; until one is tapped, Jev's top pick is selected. */
+  const [picked, setPicked] = useState<{ id: string; account: string } | null>(null);
   const [editingEntity, setEditingEntity] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState<{ dx: number; dy: number; active: boolean }>({ dx: 0, dy: 0, active: false });
   const [fly, setFly] = useState<"left" | "right" | "up" | null>(null);
-  const start = useRef<{ x: number; y: number; id: number } | null>(null);
+  const start = useRef<{ x: number; y: number; id: number; onPick: boolean } | null>(null);
   // The latest drag distance; read on release so a fast flick isn't lost to a pending render.
   const dxRef = useRef(0);
 
@@ -150,7 +153,7 @@ export function Review() {
       });
   }, [items, entity, later]);
   const card = queue[0];
-  const top = card?.jev_choices[0];
+  const selected = card && ((picked?.id === card.wmma_id && card.jev_choices.find((c) => c.account === picked.account)) || card.jev_choices[0]);
   const entityName = (slug: string | null) => entities.find((e) => e.slug === slug)?.name ?? slug ?? "—";
 
   const tiers = useMemo(
@@ -252,12 +255,13 @@ export function Review() {
     }
   }
 
-  const accept = () => card && top && !busy && resolve(card, top.account, "right");
+  const accept = () => card && selected && !busy && resolve(card, selected.account, "right");
   const choose = () => card && !busy && setPicker(true);
   /** Swipe left: send the card to the back of the deck to decide later. */
   const deferCard = async () => {
     if (!card || busy) return;
     setBusy(true);
+    setPicked(null);
     setFly("left");
     setStreak(0);
     await new Promise((res) => setTimeout(res, 220));
@@ -283,7 +287,7 @@ export function Review() {
 
   const onDown = (e: PointerEvent) => {
     if (busy) return;
-    start.current = { x: e.clientX, y: e.clientY, id: e.pointerId };
+    start.current = { x: e.clientX, y: e.clientY, id: e.pointerId, onPick: !!(e.target as HTMLElement).closest(".jev-pick") };
     dxRef.current = 0;
     (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
     setDrag({ dx: 0, dy: 0, active: true });
@@ -296,10 +300,16 @@ export function Review() {
   const onUp = (e: PointerEvent) => {
     if (!start.current) return;
     const dx = e.type === "pointercancel" ? 0 : e.clientX - start.current.x || dxRef.current;
+    const tapped = e.type === "pointerup" && start.current.onPick && Math.hypot(dx, e.clientY - start.current.y) < 10;
     start.current = null;
-    if (dx > THRESHOLD && top) accept();
+    if (dx > THRESHOLD && selected) accept();
     else if (dx < -THRESHOLD) deferCard();
-    else setDrag({ dx: 0, dy: 0, active: false });
+    else {
+      setDrag({ dx: 0, dy: 0, active: false });
+      // The card captured the pointer, so a tap on the headline pick may never reach it as a click.
+      const best = card?.jev_choices[0];
+      if (tapped && best) setPicked({ id: card.wmma_id, account: best.account });
+    }
   };
 
   const transform =
@@ -402,7 +412,8 @@ export function Review() {
                 editingEntity={editingEntity === card.wmma_id}
                 onEditEntity={() => setEditingEntity((current) => current === card.wmma_id ? null : card.wmma_id)}
                 onChangeEntity={(nextEntity) => changeEntity(card, nextEntity)}
-                onPickSuggestion={(account) => !busy && resolve(card, account, account === top?.account ? "right" : "up")}
+                selected={selected?.account}
+                onSelect={(account) => !busy && setPicked({ id: card.wmma_id, account })}
                 busy={busy}
                 note={notes[card.wmma_id]}
                 onSaveNote={(note) => saveNote(card, note)}
@@ -419,7 +430,7 @@ export function Review() {
               <Icon.list />
               <span>Other</span>
             </button>
-            <button class="round yes" onClick={accept} aria-label={top ? `Accept ${catLabel(top.account)}` : "No suggestion to accept"} disabled={busy || !top}>
+            <button class="round yes" onClick={accept} aria-label={selected ? `Accept ${catLabel(selected.account)}` : "No suggestion to accept"} disabled={busy || !selected}>
               <Icon.check />
               <span>Accept</span>
             </button>
@@ -559,7 +570,8 @@ function CardBody({
   editingEntity = false,
   onEditEntity,
   onChangeEntity,
-  onPickSuggestion,
+  selected = item.jev_choices[0]?.account,
+  onSelect,
   busy = false,
   note,
   onSaveNote,
@@ -572,7 +584,9 @@ function CardBody({
   editingEntity?: boolean;
   onEditEntity?: () => void;
   onChangeEntity?: (entity: string) => void;
-  onPickSuggestion?: (account: string) => void;
+  /** The suggestion Accept will apply. */
+  selected?: string | undefined;
+  onSelect?: (account: string) => void;
   busy?: boolean;
   note?: string | null | undefined;
   onSaveNote?: (note: string) => void;
@@ -627,22 +641,28 @@ function CardBody({
         )}
       </dl>
       {top ? (
-        <div class="suggestion" style={{ background: `${jevColor(0)}20`, borderColor: `${jevColor(0)}55` }}>
-          <div class="upper" style={{ color: jevColor(0) }}>
-            Jev suggests
-          </div>
-          <div class="cat"><CatName account={top.account} /></div>
-          <div class="conf" style={{ background: `${jevColor(0)}35` }} aria-label={`${Math.round(top.probability * 100)}% confident`}>
-            <div style={{ width: `${Math.round(top.probability * 100)}%`, background: jevColor(0) }} />
-          </div>
-          <div class="tiny muted" style={{ marginTop: 6 }}>
-            {Math.round(top.probability * 100)}% confident
-          </div>
-          {onPickSuggestion && item.jev_choices.length > 1 && (
+        <div class="suggestion">
+          {/* Pointer events reach the card, so a swipe can start here; the card captures the pointer, so onUp handles the tap. */}
+          <button
+            class="jev-pick"
+            style={{ "--jev": jevColor(0) }}
+            aria-pressed={selected === top.account}
+            disabled={busy}
+            tabIndex={onSelect ? 0 : -1}
+            onClick={() => onSelect?.(top.account)}
+          >
+            <span class="upper">Jev suggests</span>
+            <span class="cat"><CatName account={top.account} /></span>
+            <span class="conf" aria-label={`${Math.round(top.probability * 100)}% confident`}>
+              <span style={{ width: `${Math.round(top.probability * 100)}%` }} />
+            </span>
+            <span class="tiny muted">{Math.round(top.probability * 100)}% confident</span>
+          </button>
+          {onSelect && item.jev_choices.length > 1 && (
             <div class="jev-options" onPointerDown={(e) => e.stopPropagation()}>
               <span class="jev-or upper">Or</span>
               {item.jev_choices.slice(1, 6).map((choice, i) => (
-                <button key={choice.account} disabled={busy} style={{ color: jevColor(i + 1), borderColor: `${jevColor(i + 1)}88`, background: `${jevColor(i + 1)}14` }} onClick={() => onPickSuggestion(choice.account)}>
+                <button key={choice.account} disabled={busy} style={{ "--jev": jevColor(i + 1) }} aria-pressed={selected === choice.account} onClick={() => onSelect(choice.account)}>
                   <CatName account={choice.account} />
                   <span class="pct">{Math.round(choice.probability * 100)}%</span>
                 </button>
