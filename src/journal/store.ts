@@ -175,6 +175,7 @@ export class JournalStore {
     update: {
       date?: string;
       setTags?: Tags;
+      removeTags?: readonly string[];
       replaceAccount?: { from: string; to: string };
       /** Replace the note (memo) part of the description; null removes it. */
       note?: string | null;
@@ -193,6 +194,7 @@ export class JournalStore {
       const semi = line.indexOf("  ; ");
       const head = semi < 0 ? line : line.slice(0, semi);
       const tags = { ...parseTagComment(semi < 0 ? "" : line.slice(semi + 4)), ...(update.setTags ?? {}) };
+      for (const k of update.removeTags ?? []) delete tags[k];
       validateTags(tags);
       let rest = head.slice(10);
       if (update.note !== undefined) {

@@ -149,12 +149,16 @@ function Shell() {
             <span><strong>{me.data?.name || me.data?.user}</strong><small>Signed in with Tailscale</small></span>
           </div>
         </nav>
-        <div class="identity identity-mobile" title={me.data?.user}>
-          <span class="identity-dot" aria-hidden="true">{initialsOf(me.data?.name || me.data?.user || "")}</span>
-          <span><strong>{me.data?.name || me.data?.user}</strong><small>Signed in with Tailscale</small></span>
-        </div>
         <main class="main">
-          <div class="page">{page}</div>
+          <div class="page">
+            {page}
+            {path === "/more" && (
+              <div class="identity identity-mobile" title={me.data?.user}>
+                <span class="identity-dot" aria-hidden="true">{initialsOf(me.data?.name || me.data?.user || "")}</span>
+                <span><strong>{me.data?.name || me.data?.user}</strong><small>Signed in with Tailscale</small></span>
+              </div>
+            )}
+          </div>
         </main>
         <nav class="bottomnav" aria-label="Main">
           {NAV.filter((n) => !n.desktopOnly).map((n) => (

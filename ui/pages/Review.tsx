@@ -7,7 +7,7 @@
  * clear one after another; accepts feed the 3-swipe rule learning on the server.
  */
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, catLabel, dayLabel, leaf, money, useApi } from "../api";
+import { api, ApiError, catLabel, dayLabel, leaf, money, useApi } from "../api";
 import { Avatar, CategoryPicker, CatName, ErrorBox, Icon, Loading, Sheet, toast } from "../components/ui";
 import { businessStyle, EntitySwitcher, go, useApp } from "../app";
 
@@ -20,6 +20,15 @@ interface Item {
   account: string;
   entity: string | null;
   reason: string | null;
+}
+
+/** One undoable step, with the client-side state to put back. */
+interface Step {
+  item: Item;
+  /** Category given; null for "later", which never reached the server. */
+  account: string | null;
+  later: string[];
+  streak: number;
 }
 
 const THRESHOLD = 96;
@@ -73,6 +82,8 @@ export function Review() {
   const [learned, setLearned] = useState(0);
   const [later, setLater] = useState<string[]>(loadLater);
   const [streak, setStreak] = useState(0);
+  /** What was done since opening the screen, newest last. */
+  const [history, setHistory] = useState<Step[]>([]);
   const [celebrate, setCelebrate] = useState<{ title: string; badge: string; key: number } | null>(null);
   const [picker, setPicker] = useState(false);
   /** The suggestion tapped on the current card; until one is tapped, Jev's top pick is selected. */
@@ -239,6 +250,7 @@ export function Review() {
       setItems((xs) => (xs ?? []).filter((x) => !gone.has(x.wmma_id)));
       setSorted((d) => [...d, ...goneDates]);
       setStreak((n) => n + 1);
+      setHistory((h) => [...h, { item, account, later, streak }]);
       updateLater((ids) => ids.filter((id) => !gone.has(id)));
       if (r.ruleCreated) {
         setLearned((n) => n + 1);
@@ -266,14 +278,60 @@ export function Review() {
     setStreak(0);
     await new Promise((res) => setTimeout(res, 220));
     updateLater((ids) => [...ids.filter((id) => id !== card.wmma_id), card.wmma_id]);
+    setHistory((h) => [...h, { item: card, account: null, later, streak }]);
     setFly(null);
     setDrag({ dx: 0, dy: 0, active: false });
     setBusy(false);
   };
 
+  const lastStep = history[history.length - 1];
+  /** Step back to the previous card, taking back its category (and any rule it taught) on the server. */
+  const undo = async () => {
+    if (!lastStep || busy) return;
+    const { item, account } = lastStep;
+    const drop = () => setHistory((h) => h.filter((s) => s !== lastStep));
+    setBusy(true);
+    try {
+      if (account) {
+        const r = await api<{ items: Item[]; ruleRemoved: boolean }>(`/review/${item.wmma_id}/undo`, { method: "POST" });
+        const back = new Set(r.items.map((x) => x.wmma_id));
+        setItems((xs) => [...(xs ?? []).filter((x) => !back.has(x.wmma_id)), ...r.items]);
+        setSorted((dates) => {
+          const next = [...dates];
+          for (const { date } of r.items) {
+            const i = next.lastIndexOf(date);
+            if (i >= 0) next.splice(i, 1);
+          }
+          return next;
+        });
+        if (r.ruleRemoved) setLearned((n) => Math.max(0, n - 1));
+        const others = r.items.length - 1;
+        toast(`Undid ${item.payee} → ${leaf(account)}${r.ruleRemoved ? " · rule removed" : ""}${others > 0 ? ` · ${others} more back in review` : ""}`);
+        refreshReview();
+      }
+      updateLater(() => lastStep.later);
+      setStreak(lastStep.streak);
+      setPicked(null);
+      setCelebrate(null);
+      drop();
+    } catch (e) {
+      // Edited elsewhere since: it can never be undone, so don't let it block earlier steps.
+      if (e instanceof ApiError && (e.status === 404 || e.status === 409)) drop();
+      toast((e as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     const k = (e: KeyboardEvent) => {
       if (picker || ["INPUT", "SELECT", "TEXTAREA"].includes((e.target as HTMLElement)?.tagName)) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (!e.repeat) undo();
+        return;
+      }
+      if (e.metaKey || e.ctrlKey || e.altKey) return; // browser shortcuts such as ⌘C
       if (e.key === "ArrowRight") accept();
       else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "s") deferCard();
       else if (e.key === "ArrowDown" || e.key.toLowerCase() === "c" || e.key === "/") {
@@ -322,6 +380,7 @@ export function Review() {
   const no = Math.max(0, Math.min(1, -drag.dx / THRESHOLD));
   const laterCount = queue.filter((i) => later.includes(i.wmma_id)).length;
   const sessionDone = sorted.length;
+  const undoLabel = lastStep ? `Undo ${lastStep.item.payee} → ${lastStep.account ? leaf(lastStep.account) : "Later"}` : "Nothing to undo";
 
   return (
     <div class="stack">
@@ -371,7 +430,13 @@ export function Review() {
           <p class="muted" style={{ margin: 0 }}>
             {sessionDone > 0 ? `${sessionDone} sorted${learned ? ` · ${learned} new rule${learned > 1 ? "s" : ""} learned` : ""}.` : "Nothing waiting for a category."}
           </p>
-          <div class="row" style={{ justifyContent: "center", marginTop: 18 }}>
+          <div class="row" style={{ justifyContent: "center", marginTop: 18, flexWrap: "wrap" }}>
+            {lastStep && (
+              <button class="btn ghost undo" onClick={undo} disabled={busy}>
+                <Icon.undo />
+                <span>{undoLabel}</span>
+              </button>
+            )}
             <button class="btn primary" onClick={() => go("/")}>
               Back home
             </button>
@@ -422,6 +487,10 @@ export function Review() {
           </div>
 
           <div class="swipe-actions">
+            <button class="round undo" onClick={undo} aria-label={undoLabel} title={undoLabel} disabled={busy || !lastStep}>
+              <Icon.undo />
+              <span>Undo</span>
+            </button>
             <button class="round later" onClick={deferCard} aria-label="Decide later" disabled={busy}>
               <Icon.clock />
               <span>Later</span>
@@ -436,7 +505,7 @@ export function Review() {
             </button>
           </div>
           <div class="muted tiny hide-sm">
-            <span class="kbd">←</span> later · <span class="kbd">↓</span> other category · <span class="kbd">→</span> accept
+            <span class="kbd">←</span> later · <span class="kbd">↓</span> other category · <span class="kbd">→</span> accept · <span class="kbd">⌘Z</span> undo
           </div>
         </div>
       )}

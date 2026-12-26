@@ -19,7 +19,7 @@ import {
   type BankAccountAssignment,
 } from "./services/bank-imports";
 import { SimplefinError } from "./importers/simplefin";
-import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds } from "./services/categorize";
+import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds, undoReview } from "./services/categorize";
 import { addAccount, addEntity, listEntities, updateAccount, updateEntity } from "./services/entities";
 import { listBudgets, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
 import { budgetReport, pnl } from "./services/reports";
@@ -272,6 +272,8 @@ Object.assign(routes, {
     if (typeof body?.account !== "string") bad("account is required");
     return Response.json(await resolveReview(ctx, identity.login, params["id"]!, body.account));
   },
+  /** Take back a swipe, including a rule it created. */
+  "POST /api/v1/review/:id/undo": async (_req, identity, ctx, params) => Response.json(await undoReview(ctx, identity.login, params["id"]!)),
   "PATCH /api/v1/review/:id": async (req, identity, ctx, params) => {
     const body = (await jsonBody(req)) as { entity?: unknown } | undefined;
     if (typeof body?.entity !== "string") bad("entity is required");

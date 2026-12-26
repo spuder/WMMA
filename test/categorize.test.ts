@@ -11,7 +11,8 @@ import { JournalStore } from "../src/journal/store";
 import { cents } from "../src/money";
 import { createFetchHandler } from "../src/server";
 import { importQfx } from "../src/services/bank-imports";
-import { allowedCategories, describeAccount, findUncategorized, listReview, payeeKey, resolveReview, ruleMatches } from "../src/services/categorize";
+import { allowedCategories, describeAccount, findUncategorized, listReview, payeeKey, resolveReview, ruleMatches, undoReview } from "../src/services/categorize";
+import { patchTransaction } from "../src/services/transactions";
 import type { ServiceContext } from "../src/services/context";
 import { freePort, hledgerBin, hledgerWebBin } from "./helpers";
 
@@ -179,6 +180,53 @@ describe.skipIf(!hledgerWebBin)("categorization pipeline (M4 done-when)", () => 
     expect((await swipe(grocers[0]!.wmma_id, "Expenses:Food:Dining")).status).toBe(409);
     const rules = (await (await handler(new Request("http://x/api/v1/rules", { headers: auth }))).json()) as any;
     expect(rules.rules.length).toBe(1);
+  });
+
+  test("undoing swipes restores the journal, queue, rule and counts", async () => {
+    const files = async () => (await readFile(ctx.store.accountJournalPath("main"), "utf8"));
+    const start = await files();
+    await importQfx(ctx, me, {
+      filename: "undo.qfx",
+      content: qfx("1001", ["1", "2", "3", "4"].map((n) => [`U${n}`, `2026-02-0${n}`, "-9.00", `UNDOABLE #${n}`] as [string, string, string, string])),
+    });
+    const clean = await files();
+    expect(clean).not.toBe(start);
+    const queued = () => listReview(ctx).filter((i) => i.payee.startsWith("UNDOABLE"));
+    const before = queued();
+    const [a, b, c, d] = before.map((i) => i.wmma_id) as [string, string, string, string];
+    const to = "Expenses:Shopping";
+    const undo = (id: string) => createFetchHandler(ctx)(new Request(`http://x/api/v1/review/${id}/undo`, { method: "POST", headers: auth }));
+
+    expect((await undo(a)).status).toBe(409); // still pending
+    expect((await undo("NOPE")).status).toBe(404);
+
+    await resolveReview(ctx, me, a, to);
+    await resolveReview(ctx, me, b, to);
+    const twoSwiped = await files();
+    const third = await resolveReview(ctx, me, c, to);
+    expect(third.ruleCreated).not.toBeNull();
+    expect(third.autoResolved).toEqual([d]);
+    expect(third.item).not.toHaveProperty("undo");
+
+    // The third swipe taught a rule that sorted the fourth: both come back.
+    const r = (await (await undo(c)).json()) as any;
+    expect(r.ruleRemoved).toBe(true);
+    expect(r.items.map((i: any) => i.wmma_id)).toEqual([c, d]);
+    expect(await files()).toBe(twoSwiped);
+    expect((await undo(c)).status).toBe(409);
+
+    // The count went down too: the next swipe is the third again.
+    expect((await resolveReview(ctx, me, c, to)).ruleCreated).not.toBeNull();
+    for (const id of [c, b, a]) await undoReview(ctx, me, id);
+    expect(await files()).toBe(clean);
+    expect(queued()).toEqual(before);
+
+    // Changed elsewhere since the swipe: refuse rather than overwrite.
+    await resolveReview(ctx, me, a, to);
+    await patchTransaction(ctx, me, a, { category: { to: "Expenses:Food:Dining" } });
+    expect((await undo(a)).status).toBe(409);
+    // Leave nothing pending for the tests below.
+    for (const id of [b, c, d]) await patchTransaction(ctx, me, id, { category: { to } });
   });
 
   test("a re-import categorises known payees with zero Jev calls", async () => {
