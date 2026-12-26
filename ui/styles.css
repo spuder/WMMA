@@ -920,6 +920,7 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 
 /* business filter */
 .scope { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 699.98px) { .scope { flex-wrap: wrap; justify-content: flex-end; } }
 .scope-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
 .scope-opt { gap: 10px; }
 .scope-box { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border: 1.5px solid var(--line); border-radius: 5px; color: #fff; transition: background 0.12s, border-color 0.12s; }
