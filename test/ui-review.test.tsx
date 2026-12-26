@@ -139,7 +139,7 @@ describe("swipe review on a phone", () => {
     expect(top()).toContain("No suggestion");
     expect($(".round.yes")!.getAttribute("aria-label")).toBe("Choose a category");
     const close = async () => {
-      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      ($(".scrim") as HTMLElement).click();
       await until(() => $(".sheet") === null);
     };
     for (const open of [() => ($(".round.pick") as HTMLButtonElement).click(), () => ($(".round.yes") as HTMLButtonElement).click()]) {
