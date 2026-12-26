@@ -101,10 +101,12 @@ only to migrate secrets from older deployments.
 
 Open `https://wmma.<your-tailnet>.ts.net` on your phone or computer (add it to your home screen for an app-like feel).
 
-- **Home**: net worth with trend, this month's income and spending, spending donut, income vs spending, recent activity
+- **Home**: one month at a time (← / → to move), built from widgets you can hide, reorder and resize: insights, income / spending / savings, spending pace against last month and your usual month, where it went, net worth, income vs spending, what changed, a day-by-day heat map, upcoming bills, money flow, budget, top merchants, businesses and recent activity
+- **Budget**: Overview shows one month by itself: what is left, the last six months, and categories sorted by what needs attention; tap one to change its limit or see its transactions, or build limits from your usual spending. Table keeps planned / actual / remaining with rollover
+- **Click any number**: slices, bars, days, Sankey ribbons and totals open a drawer with that slice's transactions, 12-month history and breakdown. Drill further from there, step to another month, or recategorize in place; Back steps out one level
 - **Review**: the swipe game. Jev's top pick starts out selected; tap another suggestion to select it instead. Swipe right (or Accept) to apply the selected one, left to decide later, or tap Other for the full category list (keyboard: → / ← / ↓). **Undo** (⌘Z / Ctrl+Z) steps back one card at a time, including any rule that swipe taught. The 3rd accept of a payee teaches a rule
 - **Activity**: search and filter transactions; tap one to change category, entity or memo, or split it
-- **Reports**: P&L, cash-flow Sankey, budget vs actual with rollover (tap a category to set its budget), net worth, spending, 12-month trend
+- **Reports**: cash flow (bars or Sankey, optionally split by business), spending, income, trends (category by month), compare two periods, habits, year in review, and P&L. Save a report with its range, chart and filters to reopen it on any device
 - **Accounts**, **Imports** (upload QFX / bank CSV / YNAB CSV / REI Hub, sync SimpleFIN or YNAB, resolve possible duplicates), **Settings** (Jev key, appearance)
 
 Pick an entity (or "All entities") from the pill at the top of each screen.
@@ -192,7 +194,8 @@ Write tools: `categorize_transaction`, `set_entity`, `split_transaction`, `creat
 | Imports | `POST /imports` (multipart: `ynab-csv`, `qfx`, `csv`, `reihub`), `POST /imports/ynab-api`, `POST /sync/simplefin`, `GET /import-runs`, `GET/PUT /csv-profiles[/:name]`, `GET /duplicates`, `POST /duplicates/:id` |
 | Recurring | `POST /recurring/assign` `{key, entity, future?}`: tag every transaction in a recurring series (key from `/reports/recurring`) with a business; by default also adds a rule so future charges get it |
 | Budgets | `GET/PUT /budgets` (Expenses categories, or planned income for Income categories) |
-| Reports | `GET /reports/pnl`, `/reports/cashflow`, `/reports/budget`, `/reports/networth`, `/reports/spending`, `/reports/trend` |
+| Reports | `GET /reports/pnl`, `/reports/cashflow`, `/reports/budget`, `/reports/budget/history`, `/reports/networth`, `/reports/spending`, `/reports/trend` |
+| Dashboard and drill-down | `GET /reports/dashboard?month` (everything the dashboard shows for a month, with insights), `/reports/explore?kind&from&to&accounts&merchant` (one slice of spending or income: total, earlier period, 12-month history, breakdowns, transactions), `/reports/compare?from&to&vs=previous\|year` (two periods side by side; a period in progress is compared with the same days of the earlier one). All take the filters below |
 | Report pages | `GET /reports/overview?entity&from&to` (totals, categories, merchants, stats; all time without dates), `/reports/series?entity&from&to&interval&stack&top` (income/expenses per day/week/month/quarter/year), `/reports/balances?entity&from&to&interval` (account balances, flows and valuations over time), `/reports/recurring?entity`, `/reports/businesses?from&to`, `/reports/statement?entity&from&to&interval` (P&L with tax-form lines). Report endpoints also take `entities=slug,slug` to show only those businesses, `exclude=slug,slug` to leave businesses out, and `exclude_categories=Expenses:Taxes,...` to hide categories (with their subcategories) |
 | Settings | `GET/PUT /settings` (`settings: {"ui.*": ...}`, `jevApiKey`) |
 | Logos | `GET /logos` (payee → logo map), `GET /logos/coverage`, `POST /logos/prefetch`, `GET /logos/img/:domain`, `POST /logos/img/:domain/retry`, `PUT/DELETE /logos/payees/:payee` (`domain` or `glyph`; `PATCH /accounts/:slug` takes `logoDomain`) |

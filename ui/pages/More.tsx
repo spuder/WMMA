@@ -3,7 +3,6 @@ import { Icon } from "../components/ui";
 export function More() {
   const links = [
     { href: "#/cashflow", icon: Icon.bars, title: "Cash flow", sub: "Income and spending by month, quarter or year" },
-    { href: "#/budget", icon: Icon.map, title: "Budget", sub: "Planned vs actual, left to budget" },
     { href: "#/recurring", icon: Icon.calendar, title: "Recurring", sub: "Subscriptions, bills and paychecks" },
     { href: "#/investments", icon: Icon.trend, title: "Investments", sub: "Value, contributions and gains" },
     { href: "#/networth", icon: Icon.layers, title: "Net worth", sub: "Assets and liabilities over time" },

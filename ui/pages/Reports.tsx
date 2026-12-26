@@ -1,5 +1,5 @@
-import { useCallback, useState } from "preact/hooks";
-import { catLabel, compact, money, useApi } from "../api";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
+import { api, catEmoji, catLabel, compact, money, store, thisMonth, useApi } from "../api";
 import { businessStyle, go, useApp } from "../app";
 import { Chart, type Theme } from "../components/chart";
 import {
@@ -21,6 +21,8 @@ import {
   type Interval,
   Kpis,
   openSlice,
+  openTotal,
+  type Period,
   pct,
   PeriodTransactions,
   periodLabel,
@@ -36,27 +38,132 @@ import {
   Summary,
   useStored,
   valueAxis, ReportFilters, useScope } from "../components/report-kit";
-import { CatName, ErrorBox, Icon, Loading } from "../components/ui";
+import { CatName, CellMenu, ErrorBox, Icon, Loading, Sheet, toast } from "../components/ui";
+import { CompareReport, HabitsReport, TrendsReport, YearReport } from "./ReportsMore";
 
-type Tab = "cashflow" | "spending" | "income" | "pnl";
+type Tab = "cashflow" | "spending" | "income" | "trends" | "compare" | "habits" | "year" | "pnl";
 const TABS: Array<[Tab, string]> = [
   ["cashflow", "Cash flow"],
   ["spending", "Spending"],
   ["income", "Income"],
+  ["trends", "Trends"],
+  ["compare", "Compare"],
+  ["habits", "Habits"],
+  ["year", "Year in review"],
   ["pnl", "Profit & loss"],
 ];
 const RANGE_KEYS = RANGES.map(([k]) => k);
 
+// ---- saved reports ----------------------------------------------------------
+
+/** A report tab with its chart, range and filters, saved under a name in server settings. */
+interface SavedReport {
+  id: string;
+  name: string;
+  tab: Tab;
+  /** The `reports.*` preferences that make up the view. */
+  prefs: Record<string, string>;
+}
+const PREFIX = "ui.report.";
+const PREF_KEYS = ["range", "entities", "excludeCategories", "cf.view", "cf.interval", "cf.by", "cf.split", "expense.chart", "expense.by", "income.chart", "income.by", "trends.kind", "compare.vs", "compare.kind", "compare.by", "pnl.entity", "pnl.cols"].map((k) => `reports.${k}`);
+
+export function parseReports(settings: Record<string, string> | undefined): SavedReport[] {
+  return Object.entries(settings ?? {})
+    .filter(([k]) => k.startsWith(PREFIX))
+    .flatMap(([k, v]) => {
+      try {
+        const r = JSON.parse(v);
+        return typeof r?.name === "string" && TABS.some(([t]) => t === r.tab) ? [{ id: k.slice(PREFIX.length), name: r.name, tab: r.tab, prefs: r.prefs ?? {} }] : [];
+      } catch {
+        return [];
+      }
+    })
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+function SavedReports({ tab, onApply }: { tab: Tab; onApply: () => void }) {
+  const { data, reload } = useApi<any>("/settings");
+  const list = parseReports(data?.settings);
+  const [naming, setNaming] = useState(false);
+  const [name, setName] = useState("");
+  const put = async (id: string, value: string | null, done: string) => {
+    try {
+      await api("/settings", { method: "PUT", body: { settings: { [PREFIX + id]: value } } });
+      toast(done);
+      reload();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  const apply = (r: SavedReport) => {
+    for (const k of PREF_KEYS) store.set(k, r.prefs[k] ?? null);
+    go(`/reports?tab=${r.tab}`);
+    onApply();
+  };
+  const save = async (e: Event) => {
+    e.preventDefault();
+    const n = name.trim();
+    if (!n) return;
+    const prefs = Object.fromEntries(PREF_KEYS.flatMap((k) => (store.get(k) === null ? [] : [[k, store.get(k)!]])));
+    // Saving under a name that exists replaces that report.
+    const id = list.find((r) => r.name === n)?.id ?? Date.now().toString(36);
+    setNaming(false);
+    setName("");
+    await put(id, JSON.stringify({ name: n, tab, prefs }), `Saved “${n}”`);
+  };
+  return (
+    <>
+      <CellMenu tool label="Saved reports" value={<span class="row" style={{ gap: 7 }}><span class="tiny-ico"><Icon.bookmark /></span><span class="hide-sm">Saved</span></span>} width={280}>
+        {(close: () => void) => (
+          <>
+            {list.length === 0 && <div class="menu-note">Save this tab with its range, chart and filters to come back to it later.</div>}
+            {list.map((r) => (
+              <div class="saved-row">
+                <button class="menu-opt" onClick={() => (close(), apply(r))}><span class="saved-name">{r.name}<small class="muted">{TABS.find(([k]) => k === r.tab)![1]}</small></span></button>
+                <button class="icon-btn sm" onClick={() => put(r.id, null, `Deleted “${r.name}”`)} aria-label={`Delete ${r.name}`}><Icon.x /></button>
+              </div>
+            ))}
+            <button class="linkbtn saved-add" onClick={() => (close(), setNaming(true))}>Save this report</button>
+          </>
+        )}
+      </CellMenu>
+      <Sheet open={naming} onClose={() => setNaming(false)} title="Save this report">
+        <form onSubmit={save} class="stack">
+          <label class="field">
+            <span>Name</span>
+            <input class="input" value={name} maxLength={60} placeholder="Business spending this year" onInput={(e) => setName((e.target as HTMLInputElement).value)} />
+          </label>
+          <button class="btn primary" type="submit" disabled={!name.trim()}>Save</button>
+        </form>
+      </Sheet>
+    </>
+  );
+}
+
 export function Reports({ query }: { query: URLSearchParams }) {
+  // Applying a saved report rewrites the stored preferences, so everything below remounts to read them.
+  const [version, setVersion] = useState(0);
+  return <ReportsPage key={version} query={query} onApply={() => setVersion((v) => v + 1)} />;
+}
+
+function ReportsPage({ query, onApply }: { query: URLSearchParams; onApply: () => void }) {
   const tab = (TABS.find(([k]) => k === query.get("tab"))?.[0] ?? "cashflow") as Tab;
   const [range, setRange] = useStored<RangeKey>("reports.range", "12m", RANGE_KEYS);
   const r = rangeDates(range);
+  const tabs = useRef<HTMLElement>(null);
+  // On a phone the strip scrolls: keep the open tab in view.
+  useEffect(() => {
+    const strip = tabs.current;
+    const el = strip?.querySelector<HTMLElement>(".active");
+    if (strip && el) strip.scrollLeft = el.offsetLeft - strip.offsetLeft - (strip.clientWidth - el.offsetWidth) / 2;
+  }, [tab]);
+  const year = /^\d{4}$/.test(query.get("year") ?? "") ? query.get("year")! : thisMonth().slice(0, 4);
   return (
     <div class="stack">
       <div class="topbar report-top">
         <div class="report-title">
           <h1>Reports</h1>
-          <nav class="tabs" aria-label="Report">
+          <nav class="tabs" aria-label="Report" ref={tabs}>
             {TABS.map(([k, l]) => (
               <button class={`tab${tab === k ? " active" : ""}`} aria-current={tab === k ? "page" : undefined} onClick={() => go(`/reports?tab=${k}`)}>
                 {l}
@@ -65,14 +172,17 @@ export function Reports({ query }: { query: URLSearchParams }) {
           </nav>
         </div>
         <div class="toolbar">
-          <ReportFilters>
-            <RangeMenu value={range} onChange={setRange} />
-          </ReportFilters>
+          <SavedReports tab={tab} onApply={onApply} />
+          <ReportFilters>{tab !== "year" && <RangeMenu value={range} onChange={setRange} />}</ReportFilters>
         </div>
       </div>
       {tab === "cashflow" && <CashflowReport from={r.from} to={r.to} label={r.label} />}
       {tab === "spending" && <KindReport kind="expense" from={r.from} to={r.to} label={r.label} />}
       {tab === "income" && <KindReport kind="income" from={r.from} to={r.to} label={r.label} />}
+      {tab === "trends" && <TrendsReport from={r.from} to={r.to} label={r.label} />}
+      {tab === "compare" && <CompareReport from={r.from} to={r.to} label={r.label} />}
+      {tab === "habits" && <HabitsReport from={r.from} to={r.to} label={r.label} />}
+      {tab === "year" && <YearReport year={year} />}
       {tab === "pnl" && <ProfitLoss from={r.from} to={r.to} label={r.label} range={range} />}
     </div>
   );
@@ -91,17 +201,20 @@ function CashflowReport({ from, to, label }: { from: string | null; to: string |
   const [interval, setInterval] = useStored<Interval | "auto">("reports.cf.interval", "auto", ["auto", "week", "month", "quarter", "year"]);
   const [by, setBy] = useStored<By>("reports.cf.by", "category", ["category", "group", "merchant"]);
   const iv = interval === "auto" ? autoInterval(from, to) : interval;
+  const { entities } = useApp();
+  const [split, setSplit] = useStored<"all" | "split">("reports.cf.split", "all", ["all", "split"]);
   const ov = useApi(`/reports/overview${qs({ from, to, ...scope.q })}`, [scope.key, from, to]);
   const se = useApi(`/reports/series${qs({ from, to, ...scope.q, interval: iv })}`, [scope.key, from, to, iv]);
   if (ov.error) return <ErrorBox error={ov.error} />;
   const d = ov.data;
+  const p: Period = { from: d?.from ?? from ?? "", to: d?.to ?? to ?? "", q: scope.q };
   return (
     <div class="stack">
       {d ? (
         <Kpis
           items={[
-            { label: "Total income", value: money(d.income.total_cents), tone: "in" },
-            { label: "Total expenses", value: money(d.expenses.total_cents), tone: "neg" },
+            { label: "Total income", value: money(d.income.total_cents), tone: "in", onClick: () => openTotal("income", p) },
+            { label: "Total expenses", value: money(d.expenses.total_cents), tone: "neg", onClick: () => openTotal("expense", p) },
             { label: "Total net income", value: money(d.net_cents), tone: d.net_cents < 0 ? "neg" : "" },
             { label: "Savings rate", value: pct(d.savings_rate, 0) },
           ]}
@@ -115,7 +228,9 @@ function CashflowReport({ from, to, label }: { from: string | null; to: string |
           sub={d ? `${shortDate(d.from)} – ${shortDate(d.to)}` : null}
           left={<ChartMenu value={view === "bars" ? "trend" : "sankey"} onChange={(k) => setView(k === "sankey" ? "sankey" : "bars")} options={["trend", "sankey"]} noun="cash flow" />}
           right={
-            view === "bars" && (
+            view === "sankey" ? (
+              entities.length > 1 && <Seg value={split} onChange={setSplit} label="Split" options={[["all", "Combined"], ["split", "By business"]]} />
+            ) : (
               <PickMenu
                 value={interval}
                 onChange={setInterval}
@@ -126,7 +241,7 @@ function CashflowReport({ from, to, label }: { from: string | null; to: string |
             )
           }
         />
-        {view === "sankey" ? <FlowSankey from={d?.from ?? from} to={d?.to ?? to} /> : se.data ? <FlowBars periods={se.data.periods} interval={se.data.interval} /> : <Loading h={380} />}
+        {view === "sankey" ? <FlowSankey from={d?.from ?? from} to={d?.to ?? to} split={split === "split" && entities.length > 1} /> : se.data ? <FlowBars periods={se.data.periods} interval={se.data.interval} onSelect={(i, kind) => openTotal(kind, { from: se.data.periods[i].start, to: se.data.periods[i].end, q: scope.q })} /> : <Loading h={380} />}
       </div>
       <div class="grid">
         <div class="card span-8">
@@ -137,9 +252,9 @@ function CashflowReport({ from, to, label }: { from: string | null; to: string |
           {d ? (
             <>
               <h3 class="section-h">Income</h3>
-              <BarList items={slices(d.income, by)} tone="in" onPick={openSlice} limit={8} />
+              <BarList items={slices(d.income, by)} tone="in" onPick={(s) => openSlice(s, "income", p)} limit={8} />
               <h3 class="section-h">Expenses</h3>
-              <BarList items={slices(d.expenses, by)} tone="out" onPick={openSlice} />
+              <BarList items={slices(d.expenses, by)} tone="out" onPick={(s) => openSlice(s, "expense", p)} />
             </>
           ) : (
             <Loading h={300} />
@@ -194,6 +309,8 @@ function KindReport({ kind, from, to, label }: { kind: "expense" | "income"; fro
   if (ov.error) return <ErrorBox error={ov.error} />;
   const d = ov.data;
   const k = d ? (kind === "income" ? d.income : d.expenses) : null;
+  const p: Period = { from: d?.from ?? from ?? "", to: d?.to ?? to ?? "", q: scope.q };
+  const pick = (s: Parameters<typeof openSlice>[0]) => openSlice(s, kind, p);
   return (
     <div class="stack">
       <div class="card chart-card">
@@ -218,13 +335,16 @@ function KindReport({ kind, from, to, label }: { kind: "expense" | "income"; fro
         {!k ? (
           <Loading h={380} />
         ) : view === "pie" ? (
-          <Donut items={slices(k, by)} total={k.total_cents} label="Total" />
+          <Donut items={slices(k, by)} total={k.total_cents} label="Total" onPick={pick} />
         ) : view === "breakdown" ? (
-          <BarList items={slices(k, by)} tone={kind === "income" ? "in" : "out"} onPick={openSlice} limit={15} />
+          <BarList items={slices(k, by)} tone={kind === "income" ? "in" : "out"} onPick={pick} limit={15} />
         ) : view === "treemap" ? (
-          <Treemap items={slices(k, by)} total={k.total_cents} />
+          <Treemap items={slices(k, by)} total={k.total_cents} onPick={pick} />
         ) : se.data?.stack ? (
-          <StackBars periods={se.data.periods} interval={se.data.interval} stack={se.data.stack} tone={kind === "income" ? "in" : "out"} />
+          <StackBars periods={se.data.periods} interval={se.data.interval} stack={se.data.stack} tone={kind === "income" ? "in" : "out"} onPick={(account, x) => {
+            const at = { from: x.start, to: x.end, q: scope.q };
+            account ? openSlice({ key: account, account, text: catLabel(account), emoji: catEmoji(account), label: "", cents: 0 }, kind, at) : openTotal(kind, at);
+          }} />
         ) : (
           <Loading h={380} />
         )}
@@ -257,7 +377,7 @@ function KindReport({ kind, from, to, label }: { kind: "expense" | "income"; fro
           {k && k.merchants.length > 0 && (
             <div class="card">
               <h2>Top {kind === "income" ? "payers" : "merchants"}</h2>
-              <BarList items={slices(k, "merchant")} tone={kind === "income" ? "in" : "out"} limit={6} onPick={openSlice} />
+              <BarList items={slices(k, "merchant")} tone={kind === "income" ? "in" : "out"} limit={6} onPick={pick} />
             </div>
           )}
         </div>
@@ -288,6 +408,14 @@ function ProfitLoss({ from, to, label, range }: { from: string | null; to: strin
   const option = useCallback(
     (t: Theme) => {
       const ps: any[] = biz.data?.periods ?? [];
+      // Businesses without their own colour can share one; give repeats a palette colour instead.
+      const used = new Set<string>();
+      const colorOf = (e: any) => {
+        const own = String(businessStyle(e.slug, e.color).color);
+        const c = used.has(own) ? (t.palette.find((x) => !used.has(x)) ?? own) : own;
+        used.add(c);
+        return c;
+      };
       return {
         grid: { left: 4, right: 10, top: 36, bottom: 0, containLabel: true },
         legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "circle", textStyle: { color: t.muted } },
@@ -298,7 +426,7 @@ function ProfitLoss({ from, to, label, range }: { from: string | null; to: strin
           name: e.name,
           type: "bar",
           barMaxWidth: 22,
-          itemStyle: { color: businessStyle(e.slug, e.color).color, borderRadius: 4 },
+          itemStyle: { color: colorOf(e), borderRadius: 4 },
           data: e.income_series.map((v: number, i: number) => v - e.expense_series[i]),
         })),
       };
@@ -344,7 +472,7 @@ function ProfitLoss({ from, to, label, range }: { from: string | null; to: strin
               <div class="sub">{label}</div>
             </div>
           </div>
-          <Chart option={option} class="chart" />
+          <Chart option={option} class="chart" label="Net profit per business. Click a bar to see its statement." onClick={(x) => businesses[x.seriesIndex] && setPick(businesses[x.seriesIndex].slug)} />
         </div>
       )}
       {chosen && <Statement entity={chosen.slug} from={from} to={to} label={label} range={range} />}
@@ -378,6 +506,7 @@ function Statement({ entity, from, to, label, range }: { entity: string; from: s
   const cogs = withForm(data.cost_of_goods, isCogs);
   const expenses = withForm(data.expenses, (a) => a.startsWith("Expenses:") && !isCogs(a));
   const t = data.totals;
+  const drill = (account: string, from: string, to: string) => openSlice({ key: account, account, text: catLabel(account), emoji: catEmoji(account), label: "", cents: 0 }, account.startsWith("Income:") ? "income" : "expense", { from, to, q: { entity, exclude_categories: hidden } });
   const Section = ({ id, title, lines, totals, total, sign }: { id: string; title: string; lines: any[]; totals: number[]; total: number; sign?: string }) => (
     <>
       <tr class="st-section" onClick={() => setOpen({ ...open, [id]: !open[id] })}>
@@ -392,15 +521,15 @@ function Statement({ entity, from, to, label, range }: { entity: string; from: s
       </tr>
       {open[id] &&
         lines.map((l) => (
-          <tr class={`st-line${l.total_cents === 0 ? " zero" : ""}`} onClick={() => go(`/transactions?account=${encodeURIComponent(l.account)}`)}>
+          <tr class={`st-line${l.total_cents === 0 ? " zero" : ""}`} onClick={() => l.total_cents !== 0 && drill(l.account, data.from, data.to)}>
             <td class="st-indent" />
             <td>
               <span class="st-name">
                 {l.line && <span class="st-lineno">Line {l.line}</span>}
-                <CatName account={l.account} />
+                {l.total_cents === 0 ? <CatName account={l.account} /> : <button class="numlink"><CatName account={l.account} /></button>}
               </span>
             </td>
-            {multi && l.values.map((v: number) => <td class="r num">{v ? money(v) : <span class="muted">–</span>}</td>)}
+            {multi && l.values.map((v: number, i: number) => <td class="r num">{v ? <button class="numlink" onClick={(e) => (e.stopPropagation(), drill(l.account, periods[i].start, periods[i].end))}>{money(v)}</button> : <span class="muted">–</span>}</td>)}
             <td class="r num">{money(l.total_cents)}</td>
           </tr>
         ))}

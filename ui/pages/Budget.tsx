@@ -1,7 +1,8 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, catEmoji, catLabel, CATEGORY_GROUPS, categoryMeta, leaf, money, monthName, monthShift, thisMonth, useApi } from "../api";
+import { api, dataChanged, catEmoji, catLabel, CATEGORY_GROUPS, categoryMeta, leaf, money, monthName, monthShift, thisMonth, useApi } from "../api";
 import { EntitySwitcher, useApp } from "../app";
-import { Seg } from "../components/report-kit";
+import { BudgetOverview } from "../components/budget-overview";
+import { Seg, useStored } from "../components/report-kit";
 import { CatName, ErrorBox, Icon, Loading, Sheet, toast } from "../components/ui";
 
 interface Row {
@@ -22,23 +23,30 @@ export function Budget() {
   const { entity, entities, categories } = useApp();
   const [month, setMonth] = useState(thisMonth());
   const ent = entity ?? entities.find((e) => e.type === "personal")?.slug ?? entities[0]?.slug ?? null;
-  const { data, error, reload } = useApi(ent ? `/reports/budget?entity=${encodeURIComponent(ent)}&month=${month}` : null, [ent, month]);
+  const [view, setView] = useStored<"overview" | "table">("budget.view", "overview", ["overview", "table"]);
+  const { data, error } = useApi(ent ? `/reports/budget?entity=${encodeURIComponent(ent)}&month=${month}` : null, [ent, month]);
   const [showUnbudgeted, setShowUnbudgeted] = useState(false);
   const [adding, setAdding] = useState(false);
   const [side, setSide] = useState<"summary" | "income" | "expenses">("summary");
   const [collapsed, setCollapsed] = useState<Record<string, boolean>>({});
 
+  const saveAll = async (items: Array<{ account: string; cents: number }>) => {
+    try {
+      await api("/budgets", { method: "PUT", body: items.map((i) => ({ entity: ent, account: i.account, month, amount: (i.cents / 100).toFixed(2) })) });
+      const one = items.length === 1 ? items[0]! : null;
+      const from = monthName(month, { month: "long" });
+      toast(!one ? `${items.length} limits set from ${from}` : one.cents === 0 ? `${leaf(one.account)}: no limit from ${from}` : `${leaf(one.account)}: ${money(one.cents)} a month from ${from}`);
+      dataChanged();
+      return true;
+    } catch (e) {
+      toast((e as Error).message);
+      return false;
+    }
+  };
   const save = async (account: string, amount: string) => {
     const c = toCents(amount || "0");
     if (Number.isNaN(c) || c < 0) return toast("Enter an amount like 400 or 400.00");
-    try {
-      await api("/budgets", { method: "PUT", body: [{ entity: ent, account, month, amount: (c / 100).toFixed(2) }] });
-      toast(`${leaf(account)}: ${money(c)} a month from ${monthName(month, { month: "long" })}`);
-      setAdding(false);
-      reload();
-    } catch (e) {
-      toast((e as Error).message);
-    }
+    if (await saveAll([{ account, cents: c }])) setAdding(false);
   };
 
   if (!ent) return <div class="empty">Add a business or personal profile first</div>;
@@ -59,8 +67,8 @@ export function Budget() {
 
   return (
     <div class="stack">
-      <div class="topbar">
-        <div class="row" style={{ gap: 12 }}>
+      <div class="topbar budget-top">
+        <div class="budget-title">
           <h1>Budget</h1>
           <div class="month-nav">
             <button class="icon-btn" onClick={() => setMonth(monthShift(month, -1))} aria-label="Previous month">
@@ -78,16 +86,23 @@ export function Budget() {
           </div>
         </div>
         <div class="toolbar">
-          <button class="btn sm" onClick={() => setAdding(true)}>
-            <span class="tiny-ico"><Icon.plus /></span> Budget
-          </button>
+          {view === "table" && (
+            <button class="btn sm" onClick={() => setAdding(true)}>
+              <span class="tiny-ico"><Icon.plus /></span> Budget
+            </button>
+          )}
           <EntitySwitcher />
         </div>
       </div>
-      {!entity && <div class="muted small">Budgets belong to one profile. Showing {entities.find((e) => e.slug === ent)?.name}; pick another above.</div>}
+      <div class="budget-view">
+        <Seg value={view} onChange={setView} label="View" options={[["overview", "Overview"], ["table", "Table"]]} />
+      </div>
+      {!entity && <div class="muted small">Budgets belong to one profile. Showing {entities.find((e) => e.slug === ent)?.name}.</div>}
       {error && <ErrorBox error={error} />}
       {!data ? (
-        <Loading h={420} />
+        !error && <Loading h={420} />
+      ) : view === "overview" ? (
+        <BudgetOverview data={data} entity={ent} month={month} onMonth={setMonth} onSave={saveAll} />
       ) : (
         <div class="grid">
           <div class="span-8 stack">
@@ -119,11 +134,15 @@ export function Budget() {
             </div>
           </div>
           <div class="span-4 stack">
-            <div class={`card left-to-budget ${left < 0 ? "over" : ""}`}>
-              <div class="ltb-value num">{money(left, true)}</div>
-              <div class="ltb-label">{left < 0 ? "Over budget" : "Left to budget"}</div>
-              <div class="muted tiny">{plannedIn === 0 ? "Type a planned amount next to your income to see what's left" : "Planned income minus planned expenses"}</div>
-            </div>
+            {plannedIn === 0 ? (
+              <div class="card muted small">Type a planned amount next to your income to see how much is left to budget.</div>
+            ) : (
+              <div class={`card left-to-budget ${left < 0 ? "over" : ""}`}>
+                <div class="ltb-value num">{money(Math.abs(left), true)}</div>
+                <div class="ltb-label">{left < 0 ? "Planned more than you earn" : "Left to budget"}</div>
+                <div class="muted tiny">Planned income minus planned expenses</div>
+              </div>
+            )}
             <div class="card">
               <Seg value={side} onChange={setSide} label="Summary" options={[["summary", "Summary"], ["income", "Income"], ["expenses", "Expenses"]]} />
               <div class="stack" style={{ marginTop: 14, gap: 16 }}>

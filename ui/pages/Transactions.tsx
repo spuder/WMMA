@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
-import { api, catLabel, dayLabel, leaf, money, useApi } from "../api";
+import { api, catLabel, dayLabel, leaf, money, rangeLabel, useApi } from "../api";
 import { Avatar, CategoryPicker, CatName, CellMenu, ErrorBox, Icon, Loading, MenuOption, Sheet, toast } from "../components/ui";
 import { businessStyle, EntitySwitcher, go, transactionEntity, useApp, type Entity } from "../app";
 import { loadLogos, retryLogo, usePayeeLogo } from "../logos";
@@ -347,6 +347,9 @@ const JEV_BATCH = 3;
 export function Transactions({ query }: { query: URLSearchParams }) {
   const { entity } = useApp();
   const accountFilter = query.get("account");
+  const day = (k: string) => (/^\d{4}-\d\d-\d\d$/.test(query.get(k) ?? "") ? query.get(k) : null);
+  const from = day("from");
+  const to = day("to");
   const accounts = useAccountsInfo();
   const [text, setText] = useState(query.get("q") ?? "");
   const [debounced, setDebounced] = useState(text);
@@ -435,6 +438,8 @@ export function Transactions({ query }: { query: URLSearchParams }) {
     if (debounced) q.set("text", debounced);
     if (entity) q.set("entity", entity);
     if (accountFilter) q.set("account", accountFilter);
+    if (from) q.set("from", from);
+    if (to) q.set("to", to);
     api<{ total: number; transactions: Txn[] }>(`/transactions?${q}`)
       .then((r) => {
         setTotal(r.total);
@@ -443,13 +448,15 @@ export function Transactions({ query }: { query: URLSearchParams }) {
       })
       .catch((e: Error) => setError(e.message));
   };
-  useEffect(() => load(0), [debounced, entity, accountFilter]);
+  useEffect(() => load(0), [debounced, entity, accountFilter, from, to]);
 
   /** Build a route that keeps the search and account filter. */
   const route = (extra: Record<string, string | null> = {}) => {
     const q = new URLSearchParams();
     if (text) q.set("q", text);
     if (accountFilter) q.set("account", accountFilter);
+    if (from) q.set("from", from);
+    if (to) q.set("to", to);
     for (const [k, v] of Object.entries(extra)) v === null ? q.delete(k) : q.set(k, v);
     const qs = q.toString();
     return `/transactions${qs ? `?${qs}` : ""}`;
@@ -498,6 +505,11 @@ export function Transactions({ query }: { query: URLSearchParams }) {
         {accountFilter && (
           <button class="chip active txn-filter" onClick={() => go(route({ account: null }))} aria-label="Clear account filter">
             🏦 {filteredAccount?.name ?? leaf(accountFilter)} <Icon.x />
+          </button>
+        )}
+        {(from || to) && (
+          <button class="chip active txn-filter" onClick={() => go(route({ from: null, to: null }))} aria-label="Clear date filter">
+            🗓️ {from && to ? rangeLabel(from, to) : from ? `Since ${dayLabel(from)}` : `Until ${dayLabel(to!)}`} <Icon.x />
           </button>
         )}
       </div>

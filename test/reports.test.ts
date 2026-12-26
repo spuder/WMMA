@@ -271,6 +271,20 @@ describe.skipIf(!hledgerWebBin)("report endpoints", () => {
     expect(jan.lines[0]).toMatchObject({ budgeted_cents: 40000, activity_cents: 30000, available_cents: 10000 });
   });
 
+  test("budget history looks at each month alone and averages the full months before", async () => {
+    const h = (await call("GET", "/api/v1/reports/budget/history?entity=personal&month=2026-03&months=4")).json;
+    expect(h.months.map((m: any) => m.month)).toEqual(["2025-12", "2026-01", "2026-02", "2026-03"]);
+    // Limits start in January; December has none, and unlimited categories stay out of the totals.
+    expect(h.months[0]).toEqual({ month: "2025-12", budgeted_cents: 0, spent_cents: 0 });
+    expect(h.months[1]).toEqual({ month: "2026-01", budgeted_cents: 40000, spent_cents: 30000 });
+    const g = h.categories.find((c: any) => c.account === "Expenses:Food:Groceries");
+    expect(g.months.reduce((s: number, m: any) => s + m.spent_cents, 0)).toBe(135000);
+    // Records start in January, so the average covers two months, not three.
+    expect(g.average_cents).toBe(Math.round((g.months[1].spent_cents + g.months[2].spent_cents) / 2));
+    expect((await call("GET", "/api/v1/reports/budget/history?entity=personal&month=2026-03&months=99")).status).toBe(400);
+    expect((await call("GET", "/api/v1/reports/budget/history?entity=nobody&month=2026-03")).status).toBe(404);
+  });
+
   test("recurring endpoint", async () => {
     const r = (await call("GET", "/api/v1/reports/recurring")).json;
     expect(r).toMatchObject({ items: expect.any(Array), monthly_expense_cents: expect.any(Number) });

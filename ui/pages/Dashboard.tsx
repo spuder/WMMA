@@ -1,114 +1,227 @@
-import { useCallback, useState } from "preact/hooks";
-import { catEmoji, compact, leaf, money, monthEnd, monthName, monthShift, monthStart, thisMonth, useApi } from "../api";
-import { Chart, type Theme } from "../components/chart";
-import { CatName, ErrorBox, Icon, Loading } from "../components/ui";
+import { useEffect, useState } from "preact/hooks";
+import { monthEnd, monthName, monthShift, monthStart, store, thisMonth, useApi } from "../api";
 import { EntitySwitcher, go, useApp } from "../app";
-import { TxnList, type Txn } from "./Transactions";
+import { BudgetWidget, Businesses, type Ctx, Flow, Headline, InOut, Insights, Merchants, Movers, Pace, SpendCalendar, Upcoming, WhereItWent, Worth } from "../components/widgets";
+import { ErrorBox, Icon, Loading, Sheet } from "../components/ui";
+import { TxnList, type Txn, useAccountsInfo } from "./Transactions";
 
 const greeting = () => {
   const h = new Date().getHours();
   return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
 };
 
-export function Dashboard() {
-  const { entity, reviewCount, userName } = useApp();
+// ---- layout ---------------------------------------------------------------------
+
+type Id = "insights" | "headline" | "pace" | "where" | "worth" | "inout" | "movers" | "calendar" | "upcoming" | "flow" | "budget" | "merchants" | "businesses" | "recent";
+/** Width in twelfths of the page. */
+const WIDGETS: Record<Id, { name: string; span: number; fixed?: boolean }> = {
+  headline: { name: "Income, spending and savings", span: 12, fixed: true },
+  insights: { name: "Insights", span: 12, fixed: true },
+  pace: { name: "Spending pace", span: 7 },
+  where: { name: "Where it went", span: 5 },
+  worth: { name: "Net worth", span: 7 },
+  inout: { name: "Income and spending", span: 5 },
+  movers: { name: "What changed", span: 4 },
+  calendar: { name: "Day by day", span: 4 },
+  upcoming: { name: "Coming up", span: 4 },
+  flow: { name: "Money flow", span: 12 },
+  budget: { name: "Budget", span: 4 },
+  merchants: { name: "Top merchants", span: 4 },
+  businesses: { name: "Businesses", span: 4 },
+  recent: { name: "Recent transactions", span: 12, fixed: true },
+};
+const DEFAULT = Object.keys(WIDGETS) as Id[];
+interface Slot {
+  id: Id;
+  on: boolean;
+  span: number;
+}
+const fresh = (): Slot[] => DEFAULT.map((id) => ({ id, on: true, span: WIDGETS[id].span }));
+
+/** The saved layout, tolerating widgets added or removed since it was saved. */
+export function readLayout(raw: string | null): Slot[] {
+  try {
+    const saved = (JSON.parse(raw ?? "null") as Slot[] | null)?.filter((s) => s && s.id in WIDGETS);
+    if (!saved?.length) return fresh();
+    const seen = new Set(saved.map((s) => s.id));
+    return [...new Map(saved.map((s) => [s.id, { id: s.id, on: s.on !== false, span: [4, 5, 6, 7, 8, 12].includes(s.span) ? s.span : WIDGETS[s.id].span }])).values(), ...fresh().filter((s) => !seen.has(s.id))];
+  } catch {
+    return fresh();
+  }
+}
+
+const SIZES: Array<[number, string]> = [[4, "S"], [6, "M"], [8, "L"], [12, "XL"]];
+
+function Customize({ layout, onChange, onClose }: { layout: Slot[]; onChange: (l: Slot[]) => void; onClose: () => void }) {
+  const [drag, setDrag] = useState<Id | null>(null);
+  const move = (id: Id, to: number) => {
+    const from = layout.findIndex((s) => s.id === id);
+    if (from < 0 || to < 0 || to >= layout.length || from === to) return;
+    const next = [...layout];
+    const [s] = next.splice(from, 1);
+    next.splice(to, 0, s!);
+    onChange(next);
+  };
+  const patch = (id: Id, p: Partial<Slot>) => onChange(layout.map((s) => (s.id === id ? { ...s, ...p } : s)));
+  return (
+    <Sheet open onClose={onClose} title="Customize dashboard" side>
+      <p class="muted small" style={{ margin: "0 0 12px" }}>Drag to reorder, or use the arrows. Saved on this device.</p>
+      <div class="cust">
+        {layout.map((s, i) => (
+          <div
+            class={`cust-row${s.on ? "" : " off"}${drag === s.id ? " dragging" : ""}`}
+            draggable
+            onDragStart={(e) => {
+              setDrag(s.id);
+              e.dataTransfer?.setData("text/plain", s.id);
+            }}
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (drag && drag !== s.id) move(drag, i);
+            }}
+            onDragEnd={() => setDrag(null)}
+            onDrop={(e) => e.preventDefault()}
+          >
+            <span class="cust-grip" aria-hidden="true">⠿</span>
+            <label class="switch-row cust-name">
+              <input type="checkbox" checked={s.on} onChange={() => patch(s.id, { on: !s.on })} />
+              <span>{WIDGETS[s.id].name}</span>
+            </label>
+            {!WIDGETS[s.id].fixed && (
+              <span class="seg cust-size hide-sm" role="group" aria-label={`Width of ${WIDGETS[s.id].name}`}>
+                {SIZES.map(([n, l]) => {
+                  const on = s.span === n || (n === 6 && (s.span === 5 || s.span === 7));
+                  return <button class={on ? "active" : ""} aria-pressed={on} onClick={() => patch(s.id, { span: n })}>{l}</button>;
+                })}
+              </span>
+            )}
+            <span class="cust-move">
+              <button class="icon-btn sm" disabled={i === 0} onClick={() => move(s.id, i - 1)} aria-label={`Move ${WIDGETS[s.id].name} up`}><span class="rot-up"><Icon.chevron /></span></button>
+              <button class="icon-btn sm" disabled={i === layout.length - 1} onClick={() => move(s.id, i + 1)} aria-label={`Move ${WIDGETS[s.id].name} down`}><span class="rot-down"><Icon.chevron /></span></button>
+            </span>
+          </div>
+        ))}
+      </div>
+      <div class="row" style={{ marginTop: 16 }}>
+        <button class="btn" onClick={() => onChange(fresh())}>Reset to default</button>
+        <button class="btn primary" onClick={onClose}>Done</button>
+      </div>
+    </Sheet>
+  );
+}
+
+// ---- page -------------------------------------------------------------------------
+
+function Recent({ entity }: { entity: string | null }) {
+  const accounts = useAccountsInfo();
   const [edited, setEdited] = useState<Record<string, Txn>>({});
+  const recent = useApi(`/transactions?limit=8${entity ? `&entity=${encodeURIComponent(entity)}` : ""}`);
+  return (
+    <section class="card flush w-card">
+      <div class="card-hd">
+        <h2>Recent transactions</h2>
+        <a class="card-link" href="#/transactions">
+          All transactions <Icon.chevron />
+        </a>
+      </div>
+      {!recent.data ? (
+        <div style={{ padding: 18 }}>{recent.error ? <ErrorBox error={recent.error} /> : <Loading h={200} />}</div>
+      ) : recent.data.transactions.length === 0 ? (
+        <div class="empty">No transactions yet. <a href="#/imports">Import a bank statement</a> to see activity here.</div>
+      ) : (
+        <TxnList
+          rows={(recent.data.transactions as Txn[]).map((t) => edited[t.wmma_id] ?? t)}
+          accounts={accounts}
+          onOpen={(t) => go(`/transactions?id=${t.wmma_id}`)}
+          onChanged={(t) => setEdited((e) => ({ ...e, [t.wmma_id]: t }))}
+          onFilterAccount={(a) => go(a ? `/transactions?account=${encodeURIComponent(a)}` : "/transactions")}
+        />
+      )}
+    </section>
+  );
+}
+
+export function Dashboard({ query }: { query?: URLSearchParams }) {
+  const { entity, entities, reviewCount, userName } = useApp();
+  const now = thisMonth();
+  const asked = query?.get("m") ?? "";
+  const month = /^\d{4}-(0[1-9]|1[0-2])$/.test(asked) && asked <= now ? asked : now;
+  const setMonth = (m: string) => go(m === now ? "/" : `/?m=${m}`);
+  const [layout, setLayout] = useState(() => readLayout(store.get("dash.layout")));
+  const [customizing, setCustomizing] = useState(false);
   const accounts = useApi<{ accounts: any[] }>("/accounts");
-  const m = thisMonth();
-  const eq = entity ? `&entity=${encodeURIComponent(entity)}` : "";
-  const nw = useApi(`/reports/networth?from=${monthShift(m, -11)}&to=${m}`, []);
-  const pnl = useApi(`/reports/pnl?from=${monthStart(m)}&to=${monthEnd(m)}${eq}`, [entity]);
-  const spend = useApi(`/reports/spending?from=${monthStart(m)}&to=${monthEnd(m)}&depth=2${eq}`, [entity]);
-  const trend = useApi(`/reports/trend?from=${monthShift(m, -5)}&to=${m}${eq}`, [entity]);
-  const recent = useApi(`/transactions?limit=8${eq}`, [entity]);
+  const { data: d, error, loading } = useApi(`/reports/dashboard?month=${month}${entity ? `&entity=${encodeURIComponent(entity)}` : ""}`);
+  const save = (l: Slot[]) => {
+    setLayout(l);
+    store.set("dash.layout", JSON.stringify(l));
+  };
+  // Left and right arrows step through months, unless something else is using the keyboard.
+  useEffect(() => {
+    const k = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey || document.querySelector(".drill, .sheet, .cellmenu-pop") || /^(INPUT|TEXTAREA|SELECT)$/.test((e.target as HTMLElement).tagName)) return;
+      if (e.key === "ArrowLeft") setMonth(monthShift(month, -1));
+      if (e.key === "ArrowRight" && month < now) setMonth(monthShift(month, 1));
+    };
+    window.addEventListener("keydown", k);
+    return () => window.removeEventListener("keydown", k);
+  }, [month]);
 
-  const series: Array<{ month: string; v: number }> = (nw.data?.series ?? []).map((s: any) => ({ month: s.month, v: entity ? (s.by_entity_cents[entity] ?? 0) : s.net_worth_cents }));
-  const last = series.at(-1)?.v ?? 0;
-  const prev = series.at(-2)?.v ?? 0;
-  const delta = last - prev;
-
-  const spark = useCallback(
-    (t: Theme) => ({
-      grid: { left: 0, right: 0, top: 8, bottom: 0 },
-      xAxis: { type: "category", show: false, data: series.map((s) => s.month), boundaryGap: false },
-      yAxis: { type: "value", show: false, scale: true },
-      tooltip: { trigger: "axis", valueFormatter: (v: number) => money(v, true) },
-      series: [
-        {
-          type: "line",
-          data: series.map((s) => s.v),
-          smooth: 0.35,
-          symbol: "none",
-          lineStyle: { width: 2, color: t.in },
-          areaStyle: {
-            color: { type: "linear", x: 0, y: 0, x2: 0, y2: 1, colorStops: [{ offset: 0, color: `${t.in}40` }, { offset: 1, color: `${t.in}00` }] },
-          },
-        },
-      ],
-    }),
-    [nw.data, entity],
-  );
-
-  const cats: Array<{ account: string; amount_cents: number; share: number }> = spend.data?.categories ?? [];
-  const donut = useCallback(
-    (t: Theme) => ({
-      tooltip: { trigger: "item", valueFormatter: (v: number) => money(v) },
-      series: [
-        {
-          type: "pie",
-          radius: ["62%", "88%"],
-          padAngle: 2,
-          itemStyle: { borderRadius: 4, borderColor: t.surface, borderWidth: 2 },
-          label: { show: false },
-          data: cats.slice(0, 8).map((c) => ({ name: `${catEmoji(c.account)} ${leaf(c.account)}`, value: c.amount_cents })),
-        },
-      ],
-    }),
-    [spend.data],
-  );
-
-  const months: any[] = trend.data?.months ?? [];
-  const bars = useCallback(
-    (t: Theme) => ({
-      grid: { left: 4, right: 4, top: 24, bottom: 0, containLabel: true },
-      legend: { top: 0, right: 0, icon: "circle", itemWidth: 8, itemHeight: 8, textStyle: { color: t.muted } },
-      tooltip: { trigger: "axis", valueFormatter: (v: number) => money(v, true) },
-      xAxis: { type: "category", data: months.map((x) => monthName(x.month)), axisLine: { lineStyle: { color: t.line } }, axisTick: { show: false }, axisLabel: { color: t.muted } },
-      yAxis: { type: "value", splitLine: { lineStyle: { color: t.line } }, axisLabel: { color: t.muted, formatter: (v: number) => compact(v) } },
-      series: [
-        { name: "Income", type: "bar", data: months.map((x) => x.income_cents), itemStyle: { color: t.in, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 16 },
-        { name: "Spending", type: "bar", data: months.map((x) => x.expenses_cents), itemStyle: { color: t.out, borderRadius: [4, 4, 0, 0] }, barMaxWidth: 16 },
-      ],
-    }),
-    [trend.data],
-  );
-
-  const income = pnl.data ? pnl.data.income.reduce((a: number, l: any) => a + l.amount_cents, 0) : null;
-  const spending = pnl.data ? pnl.data.expenses.reduce((a: number, l: any) => a + l.amount_cents, 0) : null;
-  const net: number | null = pnl.data?.net_cents ?? null;
-  const spentShare = income && spending !== null ? Math.min(100, Math.round((spending / income) * 100)) : spending ? 100 : 0;
   const firstName = userName?.trim().split(/\s+/)[0];
+  const empty = accounts.data?.accounts.length === 0;
+  const c: Ctx | null = d ? { d, month: d.month, p: { from: monthStart(d.month), to: monthEnd(d.month), q: { entity } }, entity } : null;
+  const render = (id: Id) => {
+    if (!c) return null;
+    switch (id) {
+      case "insights": return c.d.insights.length ? <Insights c={c} /> : null;
+      case "headline": return <Headline c={c} />;
+      case "pace": return <Pace c={c} />;
+      case "where": return <WhereItWent c={c} />;
+      case "worth": return <Worth c={c} />;
+      case "inout": return <InOut c={c} />;
+      case "movers": return <Movers c={c} />;
+      case "calendar": return <SpendCalendar c={c} />;
+      case "upcoming": return <Upcoming c={c} />;
+      case "flow": return <Flow c={c} />;
+      case "budget": return <BudgetWidget c={c} />;
+      case "merchants": return <Merchants c={c} />;
+      case "businesses": return entity || entities.length < 2 ? null : <Businesses c={c} />;
+      case "recent": return <Recent entity={entity} />;
+    }
+  };
 
   return (
     <div class="stack">
       <div class="topbar">
         <h1>Dashboard</h1>
-        <EntitySwitcher />
+        <div class="toolbar dash-tools">
+          <button class="btn" onClick={() => setCustomizing(true)} aria-label="Customize dashboard">
+            <span class="tiny-ico"><Icon.grid /></span> <span class="hide-sm">Customize</span>
+          </button>
+          <EntitySwitcher />
+        </div>
       </div>
 
-      <div class="greeting">
-        <h2>
-          {greeting()}
-          {firstName ? `, ${firstName}` : ""}!
-        </h2>
-        <div class="muted">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</div>
+      <div class="greeting dash-greet">
+        <div>
+          <h2>
+            {greeting()}
+            {firstName ? `, ${firstName}` : ""}!
+          </h2>
+          <div class="muted">{new Date().toLocaleDateString(undefined, { weekday: "long", month: "long", day: "numeric", year: "numeric" })}</div>
+        </div>
+        <div class="month-nav">
+          <button class="icon-btn" onClick={() => setMonth(monthShift(month, -1))} aria-label="Previous month" title="Previous month (←)"><span class="flip"><Icon.chevron /></span></button>
+          <strong aria-live="polite">{monthName(month, { month: "long", year: "numeric" })}</strong>
+          <button class="icon-btn" onClick={() => setMonth(monthShift(month, 1))} disabled={month >= now} aria-label="Next month" title="Next month (→)"><Icon.chevron /></button>
+          {month !== now && <button class="btn sm" onClick={() => setMonth(now)}>Today</button>}
+        </div>
       </div>
 
-      {nw.error && <ErrorBox error={nw.error} />}
-      {accounts.error && <ErrorBox error={accounts.error} />}
+      {error && <ErrorBox error={error} />}
+      {accounts.error && accounts.error !== error && <ErrorBox error={accounts.error} />}
 
-      {!accounts.loading && !accounts.error && accounts.data?.accounts.length === 0 && (
-        <section class="card onboarding span-12">
+      {empty && (
+        <section class="card onboarding">
           <div class="upper">Get started</div>
           <h2>Bring your finances into WMMA</h2>
           <p class="sub">Add an account or import a statement to start seeing balances, spending, and reports here.</p>
@@ -119,144 +232,28 @@ export function Dashboard() {
         </section>
       )}
 
-      <div class="grid">
-        <div class="card hero span-7">
-          <div class="card-hd">
-            <h2>Net worth</h2>
-            <a class="card-link" href="#/networth">
-              View all <Icon.chevron />
-            </a>
-          </div>
-          {nw.loading ? (
-            <Loading h={44} />
-          ) : (
-            <div class="row wrap" style={{ alignItems: "baseline", columnGap: 12, rowGap: 0 }}>
-              <div class="big num">{money(last, true)}</div>
-              <span class={`delta ${delta >= 0 ? "up" : "down"}`}>
-                {delta >= 0 ? "↑" : "↓"} {money(Math.abs(delta), true)} <span style={{ fontWeight: 500, opacity: 0.8 }}>this month</span>
-              </span>
-            </div>
-          )}
-          <Chart option={spark} class="chart" />
-        </div>
+      {reviewCount > 0 && (
+        <button class="card review-cta slim" onClick={() => go("/review")}>
+          <span class="review-cta-icon"><Icon.swipe /></span>
+          <span class="review-cta-text">
+            <strong>{reviewCount} {reviewCount === 1 ? "transaction" : "transactions"} to review</strong>
+            <span class="muted small">Swipe to categorize</span>
+          </span>
+          <span class="btn primary sm">Review</span>
+        </button>
+      )}
 
-        <div class="span-5 stack">
-          <div class="card flow-card">
-            <div class="card-hd">
-              <h2>This month</h2>
-              <a class="card-link" href="#/cashflow">
-                Cash flow <Icon.chevron />
-              </a>
-            </div>
-            {pnl.loading ? (
-              <Loading h={120} />
-            ) : (
-              <>
-                <div class="flow-stats">
-                  <div>
-                    <div class="label">Income</div>
-                    <div class="value num in">{money(income ?? 0, true)}</div>
-                  </div>
-                  <div>
-                    <div class="label">Spending</div>
-                    <div class="value num">{money(spending ?? 0, true)}</div>
-                  </div>
-                </div>
-                <div class="flow-bar" role="img" aria-label={`Spent ${spentShare}% of income`}>
-                  <span style={{ width: `${spentShare}%` }} />
-                </div>
-                <div class="spread flow-left">
-                  <span class="muted">{net !== null && net < 0 ? "Overspent" : "Left over"}</span>
-                  <strong class={`num ${net !== null && net < 0 ? "neg" : "in"}`}>{money(Math.abs(net ?? 0), true)}</strong>
-                </div>
-              </>
-            )}
-          </div>
-          {reviewCount > 0 && (
-            <button class="card review-cta" onClick={() => go("/review")}>
-              <span class="review-cta-icon">
-                <Icon.swipe />
-              </span>
-              <span class="review-cta-text">
-                <strong>
-                  {reviewCount} {reviewCount === 1 ? "transaction" : "transactions"} to review
-                </strong>
-                <span class="muted small">Swipe to categorize</span>
-              </span>
-              <span class="btn primary sm">Review</span>
-            </button>
-          )}
+      {!d && !error && <div class="stack"><Loading h={132} /><Loading h={380} /><Loading h={380} /></div>}
+      {c && !empty && (
+        <div class={`dash${loading && d.month !== month ? " stale" : ""}`}>
+          {layout.filter((s) => s.on).map((s) => {
+            const el = render(s.id);
+            return el && <div key={s.id} class={`w w-${s.id}`} style={{ "--span": s.span }}>{el}</div>;
+          })}
+          {layout.every((s) => !s.on) && <div class="empty">Every widget is hidden. <button class="linkbtn" onClick={() => setCustomizing(true)}>Customize</button></div>}
         </div>
-
-        <div class="card span-5">
-          <div class="card-hd">
-            <h2>Spending</h2>
-            <a class="card-link" href="#/reports?tab=spending">
-              View all <Icon.chevron />
-            </a>
-          </div>
-          {spend.loading ? (
-            <Loading h={200} />
-          ) : cats.length === 0 ? (
-            <div class="empty">No spending yet this month</div>
-          ) : (
-            <div class="row" style={{ alignItems: "center", gap: 10 }}>
-              <div style={{ position: "relative", width: "46%", flex: "none" }}>
-                <Chart option={donut} class="chart" />
-                <div style={{ position: "absolute", inset: 0, display: "grid", placeItems: "center", pointerEvents: "none", textAlign: "center" }}>
-                  <div>
-                    <div class="muted tiny">Total</div>
-                    <div class="num" style={{ fontWeight: 600, fontSize: 18 }}>{compact(cats.reduce((a, c) => a + c.amount_cents, 0))}</div>
-                  </div>
-                </div>
-              </div>
-              <div class="list" style={{ flex: 1, minWidth: 0 }}>
-                {cats.slice(0, 5).map((c, i) => (
-                  <div class="spread small" style={{ padding: "6px 0" }}>
-                    <span class="row" style={{ gap: 8, minWidth: 0 }}>
-                      <span style={{ width: 8, height: 8, borderRadius: 4, flex: "none", background: `var(--c${i})` }} />
-                      <CatName account={c.account} label={leaf(c.account)} />
-                    </span>
-                    <span class="num muted">{c.share}%</span>
-                  </div>
-                ))}
-              </div>
-            </div>
-          )}
-        </div>
-
-        <div class="card span-7">
-          <div class="card-hd">
-            <h2>Income vs spending</h2>
-            <span class="muted small">Last 6 months</span>
-          </div>
-          {trend.loading ? <Loading h={220} /> : <Chart option={bars} class="chart" />}
-        </div>
-
-        <div class="card flush span-12">
-          <div class="card-hd">
-            <h2>Recent transactions</h2>
-            <a class="card-link" href="#/transactions">
-              All transactions <Icon.chevron />
-            </a>
-          </div>
-          {recent.loading ? (
-            <div style={{ padding: 18 }}>
-              <Loading h={200} />
-            </div>
-          ) : (recent.data?.transactions ?? []).length === 0 ? (
-            <div class="empty">No transactions yet. <a href="#/imports">Import a bank statement</a> to see activity here.</div>
-          ) : (
-            <TxnList
-              rows={(recent.data.transactions as Txn[]).map((t) => edited[t.wmma_id] ?? t)}
-              accounts={accounts.data?.accounts ?? []}
-              onOpen={(t) => go(`/transactions?id=${t.wmma_id}`)}
-              onChanged={(t) => setEdited((e) => ({ ...e, [t.wmma_id]: t }))}
-              onFilterAccount={(a) => go(a ? `/transactions?account=${encodeURIComponent(a)}` : "/transactions")}
-            />
-          )}
-        </div>
-      </div>
+      )}
+      {customizing && <Customize layout={layout} onChange={save} onClose={() => setCustomizing(false)} />}
     </div>
   );
 }

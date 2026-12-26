@@ -4,7 +4,7 @@ import { businessStyle, type Entity, go, useApp } from "../app";
 import { Kpis, qs, Seg, shortDate, useStored, ReportFilters, useScope } from "../components/report-kit";
 import { Avatar, CatName, CellMenu, ErrorBox, Icon, Loading, MenuOption, toast } from "../components/ui";
 
-interface Item {
+export interface Item {
   key: string;
   payee: string;
   kind: "expense" | "income";
@@ -36,7 +36,7 @@ const FREQ: Record<string, string> = {
 const STEP: Record<string, number> = { weekly: 7, biweekly: 14 };
 
 /** Every expected occurrence of `i` within [from, to]. */
-function occurrences(i: Item, from: string, to: string): string[] {
+export function occurrences(i: Item, from: string, to: string): string[] {
   const out: string[] = [];
   const add = (d: string, n: number) => {
     const x = new Date(`${d}T00:00:00Z`);

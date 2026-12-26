@@ -1,5 +1,5 @@
 /** API client. Tailscale Serve adds the identity headers; the browser just calls /api/v1. */
-import { useEffect, useState } from "preact/hooks";
+import { useEffect, useRef, useState } from "preact/hooks";
 
 export class ApiError extends Error {
   constructor(
@@ -28,14 +28,27 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
   return data as T;
 }
 
-/** Fetch on mount and whenever `deps` change. */
+/** Tell every mounted useApi() that the ledger changed, so open pages refresh in place. */
+export const dataChanged = () => window.dispatchEvent(new Event("wmma-data"));
+
+/** Fetch on mount and whenever `deps` change; refetches quietly after dataChanged(). */
 export function useApi<T = any>(path: string | null, deps: unknown[] = []): { data: T | null; error: string | null; loading: boolean; reload: () => void } {
   const [state, setState] = useState<{ data: T | null; error: string | null; loading: boolean }>({ data: null, error: null, loading: true });
   const [tick, setTick] = useState(0);
+  const quiet = useRef(false);
+  useEffect(() => {
+    const on = () => {
+      quiet.current = true;
+      setTick((t) => t + 1);
+    };
+    window.addEventListener("wmma-data", on);
+    return () => window.removeEventListener("wmma-data", on);
+  }, []);
   useEffect(() => {
     if (!path) return;
     let live = true;
-    setState((s) => ({ ...s, loading: true }));
+    if (!quiet.current) setState((s) => ({ ...s, loading: true }));
+    quiet.current = false;
     api<T>(path)
       .then((data) => live && setState({ data, error: null, loading: false }))
       .catch((e: Error) => live && setState({ data: null, error: e.message, loading: false }));
@@ -122,6 +135,21 @@ export const dayLabel = (d: string) => {
   if (d === y) return "Yesterday";
   return new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric", timeZone: "UTC", ...(d.slice(0, 4) !== t.slice(0, 4) ? { year: "numeric" } : {}) });
 };
+
+/** "December 2026", "Sat, Dec 26, 2026", "2026" or "Nov 3 – Dec 9, 2026". */
+export function rangeLabel(from: string, to: string): string {
+  const f = (d: string, o: Intl.DateTimeFormatOptions) => new Date(`${d}T00:00:00Z`).toLocaleDateString("en-US", { ...o, timeZone: "UTC" });
+  if (from === to) return f(from, { weekday: "short", month: "short", day: "numeric", year: "numeric" });
+  if (from.slice(0, 7) === to.slice(0, 7) && from.endsWith("-01") && to === monthEnd(from.slice(0, 7))) return f(from, { month: "long", year: "numeric" });
+  if (from.endsWith("-01-01") && to === `${from.slice(0, 4)}-12-31`) return from.slice(0, 4);
+  const sameYear = from.slice(0, 4) === to.slice(0, 4);
+  return `${f(from, { month: "short", day: "numeric", ...(sameYear ? {} : { year: "numeric" }) })} – ${f(to, { month: "short", day: "numeric", year: "numeric" })}`;
+}
+export function addDays(d: string, n: number): string {
+  const x = new Date(`${d}T00:00:00Z`);
+  x.setUTCDate(x.getUTCDate() + n);
+  return x.toISOString().slice(0, 10);
+}
 
 export function initials(s: string): string {
   const w = s.replace(/[^A-Za-z0-9 ]/g, " ").trim().split(/\s+/);

@@ -22,7 +22,7 @@ import { SimplefinError } from "./importers/simplefin";
 import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds, undoReview } from "./services/categorize";
 import { addAccount, addEntity, listEntities, updateAccount, updateEntity } from "./services/entities";
 import { listBudgets, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
-import { budgetReport, pnl } from "./services/reports";
+import { budgetHistory, budgetReport, pnl } from "./services/reports";
 import { importReiHub } from "./services/bank-imports";
 import { handleMcp } from "./mcp";
 import { checkedMileage, decodeVin, recordMileage, valuationHistory } from "./services/assets";
@@ -32,6 +32,7 @@ import { getSettings, putSettings } from "./services/settings";
 import { logoCoverage, logoImage, payeeLogosWithStatus, prefetchLogos, retryLogo, setPayeeLogo } from "./services/logos";
 import { buildCommit } from "./build-info";
 import { applyToSimilar, deleteRule, similarTransactions } from "./services/similar";
+import { compare, dashboard, explore } from "./services/explore";
 import { getTransaction, listMappings, patchTransaction, searchTransactions, splitTransaction, updateMapping } from "./services/transactions";
 import { ACCOUNT_KINDS as KINDS, ENTITY_TYPES, type EntityType } from "./db";
 
@@ -68,6 +69,9 @@ const excludeCategoriesParam = (q: URLSearchParams): string[] | null => {
   const v = q.get("exclude_categories");
   return v ? v.split(",").map((s) => s.trim()).filter(Boolean) : null;
 };
+
+/** The business and category filters every report takes. */
+const scopeParams = (q: URLSearchParams) => ({ entity: q.get("entity"), entities: entitiesParam(q), exclude: excludeParam(q), excludeCategories: excludeCategoriesParam(q) });
 
 function bad(msg: string): never {
   throw new ServiceError(msg, 400);
@@ -445,6 +449,10 @@ Object.assign(routes, {
     const q = new URL(req.url, "http://localhost").searchParams;
     return Response.json(await budgetReport(ctx, { entity: str(q.get("entity"), "entity"), month: str(q.get("month"), "month") }));
   },
+  "GET /api/v1/reports/budget/history": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await budgetHistory(ctx, { entity: str(q.get("entity"), "entity"), month: str(q.get("month"), "month"), count: q.get("months") === null ? undefined : Number(q.get("months")) }));
+  },
 } satisfies Record<string, Handler>);
 
 const intParam = (q: URLSearchParams, k: string): number | undefined => {
@@ -529,6 +537,29 @@ Object.assign(routes, {
     return Response.json(
       await series(ctx, { entity: q.get("entity"), entities: entitiesParam(q), exclude: excludeParam(q), excludeCategories: excludeCategoriesParam(q), from: q.get("from"), to: q.get("to"), interval: q.get("interval"), stack: stack as "income" | "expense" | null, ...(top !== undefined ? { top } : {}) }),
     );
+  },
+  "GET /api/v1/reports/explore": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    const limit = intParam(q, "limit");
+    return Response.json(
+      await explore(ctx, {
+        ...scopeParams(q),
+        kind: (q.get("kind") ?? "expense") as "expense" | "income",
+        from: q.get("from"),
+        to: q.get("to"),
+        accounts: q.get("accounts")?.split(",").filter(Boolean) ?? null,
+        merchant: q.get("merchant"),
+        ...(limit !== undefined ? { limit } : {}),
+      }),
+    );
+  },
+  "GET /api/v1/reports/compare": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await compare(ctx, { ...scopeParams(q), from: str(q.get("from"), "from"), to: str(q.get("to"), "to"), vs: (q.get("vs") ?? "previous") as "previous" | "year" }));
+  },
+  "GET /api/v1/reports/dashboard": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await dashboard(ctx, { ...scopeParams(q), month: q.get("month") }));
   },
   "GET /api/v1/reports/balances": async (req, _id, ctx) => {
     const q = new URL(req.url, "http://localhost").searchParams;
