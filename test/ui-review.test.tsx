@@ -135,11 +135,22 @@ describe("swipe review on a phone", () => {
     expect(posts.length).toBe(1);
     expect(top()).toContain("MYSTERY CO");
 
-    // 4. No suggestion: accept is disabled; "Other" opens the picker, tap a category.
+    // 4. No suggestion: a right swipe, the accept button and "Other" all open the picker; tap a category.
     expect(top()).toContain("No suggestion");
-    expect(($(".round.yes") as HTMLButtonElement).disabled).toBe(true);
-    ($(".round.pick") as HTMLButtonElement).click();
+    expect($(".round.yes")!.getAttribute("aria-label")).toBe("Choose a category");
+    const close = async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+      await until(() => $(".sheet") === null);
+    };
+    for (const open of [() => ($(".round.pick") as HTMLButtonElement).click(), () => ($(".round.yes") as HTMLButtonElement).click()]) {
+      open();
+      await until(() => $(".sheet") !== null);
+      await close();
+    }
+    swipe(topCard()!, 180);
     await until(() => $(".sheet") !== null);
+    expect(posts.length).toBe(1);
+    expect(topCard()!.style.transform).toBe("translate(0px, 0px) rotate(0deg)");
     const shopping = [...document.querySelectorAll(".sheet .catbtn")].find((b) => b.textContent?.includes("Shopping")) as HTMLButtonElement;
     expect([...document.querySelectorAll(".sheet .catbtn")].some((b) => b.textContent?.includes("Salary"))).toBe(false); // money out: expenses only
     shopping.click();

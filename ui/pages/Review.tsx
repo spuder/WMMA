@@ -1,7 +1,7 @@
 /**
  * Swipe game for the review queue (SPEC §9): one card per transaction with
  * Jev's top pick selected. Tapping another suggestion only selects it.
- * Swipe right or Accept = accept the selected one. Swipe left = decide later (the card
+ * Swipe right or Accept = accept the selected one, or choose a category when there is no suggestion. Swipe left = decide later (the card
  * goes to the back of the deck). The middle button picks another category.
  * Newest transactions come first, so the milestones (today, this week, …)
  * clear one after another; accepts feed the 3-swipe rule learning on the server.
@@ -267,8 +267,9 @@ export function Review() {
     }
   }
 
-  const accept = () => card && selected && !busy && resolve(card, selected.account, "right");
   const choose = () => card && !busy && setPicker(true);
+  /** Without a suggestion there is nothing to accept yet, so ask for the category instead. */
+  const accept = () => (selected ? card && !busy && resolve(card, selected.account, "right") : choose());
   /** Swipe left: send the card to the back of the deck to decide later. */
   const deferCard = async () => {
     if (!card || busy) return;
@@ -360,7 +361,11 @@ export function Review() {
     const dx = e.type === "pointercancel" ? 0 : e.clientX - start.current.x || dxRef.current;
     const tapped = e.type === "pointerup" && start.current.onPick && Math.hypot(dx, e.clientY - start.current.y) < 10;
     start.current = null;
-    if (dx > THRESHOLD && selected) accept();
+    if (dx > THRESHOLD) {
+      // resolve() flies the card out from where it was let go; the category list opens over a card at rest.
+      if (!selected) setDrag({ dx: 0, dy: 0, active: false });
+      accept();
+    }
     else if (dx < -THRESHOLD) deferCard();
     else {
       setDrag({ dx: 0, dy: 0, active: false });
@@ -463,7 +468,7 @@ export function Review() {
               aria-label={`${card.payee}, ${money(card.amount_cents)}`}
             >
               <div class="stamp yes" style={{ opacity: yes }}>
-                ACCEPT
+                {selected ? "ACCEPT" : "CHOOSE"}
               </div>
               <div class="stamp later" style={{ opacity: no }}>
                 LATER
@@ -499,9 +504,9 @@ export function Review() {
               <Icon.list />
               <span>Other</span>
             </button>
-            <button class="round yes" onClick={accept} aria-label={selected ? `Accept ${catLabel(selected.account)}` : "No suggestion to accept"} disabled={busy || !selected}>
+            <button class="round yes" onClick={accept} aria-label={selected ? `Accept ${catLabel(selected.account)}` : "Choose a category"} disabled={busy}>
               <Icon.check />
-              <span>Accept</span>
+              <span>{selected ? "Accept" : "Choose"}</span>
             </button>
           </div>
           <div class="muted tiny hide-sm">
@@ -743,7 +748,7 @@ function CardBody({
         <div class="suggestion none">
           <div class="upper">No suggestion</div>
           <div class="small muted" style={{ marginTop: 4 }}>
-            {noSuggestionHint(item.reason, jevConfigured)} Tap Other to choose one.
+            {noSuggestionHint(item.reason, jevConfigured)} Swipe right or tap Other to choose one.
           </div>
         </div>
       )}
