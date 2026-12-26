@@ -8,7 +8,7 @@ import { validateAccount } from "../journal/format";
 import type { HledgerTransaction } from "../hledger/web";
 import * as M from "../money";
 import { accountType, UNCATEGORIZED_EXPENSE, UNCATEGORIZED_INCOME } from "../naming";
-import { createRule, listRules, payeeKey, type Rule } from "./categorize";
+import { createRule, listRules, payeeKey, ruleMatches, type Rule } from "./categorize";
 import { ServiceError, type ServiceContext } from "./context";
 
 const UNCATEGORIZED = new Set([UNCATEGORIZED_EXPENSE, UNCATEGORIZED_INCOME]);
@@ -58,7 +58,9 @@ function locate(txns: HledgerTransaction[]): Located[] {
   return out;
 }
 
-const ruleFor = (ctx: ServiceContext, key: string) => listRules(ctx).find((r) => r.match.payeeKey === key && Object.keys(r.match).length === 1) ?? null;
+/** The payee rule that decides this transaction (learned, manual, "always" or recurring): the one to change when its category is wrong. */
+const ruleFor = (ctx: ServiceContext, t: SimilarTxn) =>
+  listRules(ctx).find((r) => (r.match.payeeKey ?? r.match.recurringKey) !== undefined && r.match.account === undefined && ruleMatches(r.match, { payee: t.payee, amount: M.cents(t.amount_cents), account: "" })) ?? null;
 
 async function matches(ctx: ServiceContext, wmmaId: string): Promise<{ key: string; self: Located; others: Located[] }> {
   const all = locate(await ctx.hledger.transactions());
@@ -71,8 +73,8 @@ async function matches(ctx: ServiceContext, wmmaId: string): Promise<{ key: stri
 }
 
 export async function similarTransactions(ctx: ServiceContext, wmmaId: string): Promise<SimilarResult> {
-  const { key, others } = await matches(ctx, wmmaId);
-  return { payeeKey: key, transactions: others.map(({ file: _f, ...t }) => t), rule: key ? ruleFor(ctx, key) : null };
+  const { key, self, others } = await matches(ctx, wmmaId);
+  return { payeeKey: key, transactions: others.map(({ file: _f, ...t }) => t), rule: key ? ruleFor(ctx, self) : null };
 }
 
 export interface ApplySimilarInput {
@@ -97,7 +99,7 @@ export async function applyToSimilar(ctx: ServiceContext, actor: string, input: 
     throw new ServiceError(`invalid category ${JSON.stringify(input.category)}`);
   }
   if (!/^(Income|Expenses):/.test(input.category) || UNCATEGORIZED.has(input.category)) throw new ServiceError("category must be an Income or Expenses category");
-  const { key, others } = await matches(ctx, input.wmmaId);
+  const { key, self, others } = await matches(ctx, input.wmmaId);
   if (!key) throw new ServiceError("this payee has no name to match on", 422);
 
   await ctx.store.declareAccounts([{ name: input.category, type: accountType(input.category) }]);
@@ -114,7 +116,7 @@ export async function applyToSimilar(ctx: ServiceContext, actor: string, input: 
     updated.push(t.wmma_id);
   }
 
-  let rule: Rule | null = ruleFor(ctx, key);
+  let rule: Rule | null = ruleFor(ctx, self);
   let ruleCreated = false;
   if (input.createRule) {
     if (!rule) {

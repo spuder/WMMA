@@ -467,6 +467,13 @@ textarea.input { height: auto; padding: 10px 12px; }
 .jev-pick > .tiny { margin-top: 6px; }
 .jev-pick .conf { background: color-mix(in srgb, var(--jev) 22%, transparent); }
 .jev-pick .conf > span { display: block; height: 100%; border-radius: 3px; background: var(--jev); }
+.always { margin-top: 14px; font-size: 15px; }
+.always label { display: flex; align-items: center; gap: 10px; min-height: 32px; cursor: pointer; }
+.always label > span { min-width: 0; overflow-wrap: anywhere; }
+.always input { flex: none; width: 18px; height: 18px; margin: 0; accent-color: var(--accent); }
+.always .seg { display: flex; margin-top: 8px; }
+.always .seg button { flex: 1; }
+.sheet .always { margin: 0 0 12px; }
 .suggestion .cat { font-size: 25px; font-weight: 750; letter-spacing: -0.015em; color: var(--ink); }
 .suggestion.none { background: var(--surface-2); }
 @media (max-width: 699.98px) {

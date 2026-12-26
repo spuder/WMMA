@@ -1,5 +1,5 @@
 import { useEffect, useState } from "preact/hooks";
-import { api, store, useApi } from "../api";
+import { api, money, store, useApi } from "../api";
 import { Avatar, CatName, ErrorBox, Icon, Loading, toast } from "../components/ui";
 import { refreshSimplefinAccounts } from "../components/simplefin";
 import { loadLogos } from "../logos";
@@ -393,8 +393,9 @@ type RuleRow = {
 const describeMatch = (m: RuleRow["match"]) =>
   [
     m.payeeKey ? `payee is “${m.payeeKey}”` : null,
-    m.recurringKey ? `recurring “${m.recurringKey}”` : null,
+    m.recurringKey ? `payee is like “${m.recurringKey}”` : null,
     m.payeeContains ? `payee contains “${m.payeeContains}”` : null,
+    m.amountMin !== undefined && m.amountMin === m.amountMax ? `amount is exactly ${money(m.amountMin)}` : null,
     m.amountMax !== undefined && m.amountMax < 0 && m.amountMin === undefined ? "money out" : null,
     m.amountMin !== undefined && m.amountMin > 0 && m.amountMax === undefined ? "money in" : null,
     m.account ? `account ${m.account.split(":").pop()}` : null,
@@ -421,7 +422,7 @@ function RulesCard() {
       <div>
         <h2>Rules</h2>
         <div class="sub">
-          New transactions that match a rule get its category automatically, before Jev is asked. Create one by setting a category on a transaction and choosing “Create a rule”.
+          New transactions that match a rule get its category automatically, before Jev is asked. Make one in Review with “Always”, or by setting a category on a transaction and choosing “Create a rule”.
         </div>
       </div>
       {rules.error && <ErrorBox error={rules.error} />}

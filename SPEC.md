@@ -131,7 +131,7 @@ YNAB specifics:
 3. **Jev** — send transaction + allowed category list (the entity's accounts). Confidence ≥ 0.90 → apply (`cat_by: jev`). Below → review queue with Jev's top 3.
 4. **Review queue** — resolved by the user (swipe UI, REST, or MCP).
 
-Learning: when the same payee is accepted into the same category **3 times**, create a rule (`created_from: swipe`).
+Learning: when the same payee is accepted into the same category **3 times**, create a rule (`created_from: swipe`). "Always" in Review creates one at once (`POST /review/:id` with `always: "payee" | "amount"`), or takes over the payee's existing rule; a rule for one exact amount beats a broader one.
 
 Jev failures or a missing key → transaction goes to the review queue; the pipeline never blocks an import. A rejected key (401/403) or no credits (402) stops Jev calls for the rest of the run after the first failure. Queued items that never got a Jev answer can be re-run later ("Ask Jev" on the Review screen, `POST /categorize` with `retry: true`); rules apply to them too.
 
