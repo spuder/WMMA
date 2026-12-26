@@ -132,6 +132,7 @@ describe.skipIf(!hledgerWebBin)("REST API + MCP (M6 done-when)", () => {
         "set_budget",
         "set_entity",
         "set_payee_logo",
+        "set_subscription",
         "split_transaction",
         "update_mapping",
       ].sort(),

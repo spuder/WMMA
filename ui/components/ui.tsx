@@ -115,12 +115,16 @@ export function Sheet({ open, onClose, title, children, side = false }: { open: 
   );
 }
 
-let toastSetter: ((m: string | null) => void) | null = null;
-export function toast(m: string) {
-  toastSetter?.(m);
+interface ToastState {
+  text: string;
+  undo?: (() => void) | undefined;
+}
+let toastSetter: ((m: ToastState | null) => void) | null = null;
+export function toast(text: string, undo?: () => void) {
+  toastSetter?.({ text, undo });
 }
 export function Toaster() {
-  const [msg, setMsg] = useState<string | null>(null);
+  const [msg, setMsg] = useState<ToastState | null>(null);
   useEffect(() => {
     toastSetter = setMsg;
     return () => {
@@ -129,12 +133,23 @@ export function Toaster() {
   }, []);
   useEffect(() => {
     if (!msg) return;
-    const t = setTimeout(() => setMsg(null), 3200);
+    const t = setTimeout(() => setMsg(null), msg.undo ? 6000 : 3200);
     return () => clearTimeout(t);
   }, [msg]);
   return msg ? (
     <div class="toast" role="status">
-      {msg}
+      {msg.text}
+      {msg.undo && (
+        <button
+          class="toast-undo"
+          onClick={() => {
+            msg.undo?.();
+            setMsg(null);
+          }}
+        >
+          Undo
+        </button>
+      )}
     </div>
   ) : null;
 }

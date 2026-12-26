@@ -27,7 +27,7 @@ import { importReiHub } from "./services/bank-imports";
 import { handleMcp } from "./mcp";
 import { checkedMileage, decodeVin, recordMileage, valuationHistory } from "./services/assets";
 import { cashflow, categories, netWorth, spending, trend } from "./services/reports";
-import { accountHistory, assignRecurring, businesses, overview, recurring, series, statement } from "./services/insights";
+import { accountHistory, assignRecurring, businesses, overview, recurring, series, setSubscription, statement, subscriptionCandidates, subscriptionStatus } from "./services/insights";
 import { getSettings, putSettings } from "./services/settings";
 import { logoCoverage, logoImage, payeeLogosWithStatus, prefetchLogos, retryLogo, setPayeeLogo } from "./services/logos";
 import { buildCommit } from "./build-info";
@@ -540,6 +540,18 @@ Object.assign(routes, {
     const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
     if (b.future !== undefined && typeof b.future !== "boolean") bad("future must be true or false");
     return Response.json(await assignRecurring(ctx, identity.login, { key: str(b.key, "key"), entity: str(b.entity, "entity"), ...(b.future !== undefined ? { future: b.future as boolean } : {}) }));
+  },
+  "GET /api/v1/recurring/candidates": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await subscriptionCandidates(ctx, { entity: q.get("entity"), entities: entitiesParam(q), exclude: excludeParam(q), excludeCategories: excludeCategoriesParam(q) }));
+  },
+  "GET /api/v1/recurring/subscription": async (req, _id, ctx) =>
+    Response.json(await subscriptionStatus(ctx, { transaction: str(new URL(req.url, "http://localhost").searchParams.get("transaction"), "transaction") })),
+  /** body: {key, subscription: true | false | null (automatic), frequency?} */
+  "PUT /api/v1/recurring/subscription": async (req, identity, ctx) => {
+    const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
+    if (b.subscription !== null && typeof b.subscription !== "boolean") bad("subscription must be true, false or null");
+    return Response.json(await setSubscription(ctx, identity.login, { key: str(b.key, "key"), subscription: b.subscription as boolean | null, frequency: b.frequency == null ? null : str(b.frequency, "frequency") }));
   },
   "GET /api/v1/reports/businesses": async (req, _id, ctx) => {
     const q = new URL(req.url, "http://localhost").searchParams;

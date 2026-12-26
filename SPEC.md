@@ -84,6 +84,7 @@ Rejected: Go, Rust (runner-up), Bend 2, Beancount, n8n for core logic, Supabase.
 | `import_runs` | id, source, file, started, finished, added, skipped_duplicates, errors |
 | `settings` | key, value (non-secret only) |
 | `payee_logos` | payee_key, domain, glyph (both null = initials), source (`manual`, `agent`) |
+| `subscription_overrides` | series_key (`expense:<payee>`), subscription (0/1), frequency (set when added by hand) |
 | `logo_cache` | domain, status (`ok`, `missing`), content_type, bytes, origin, fetched_at, version (image hash for cache-busting URLs) |
 | `cache_*` | rebuilt from hledger-web JSON for fast reports |
 

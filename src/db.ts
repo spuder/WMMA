@@ -151,6 +151,15 @@ const MIGRATIONS: string[] = [
      -- Changes whenever the image bytes do; the browser URL carries it to bust caches.
      version      TEXT
    );`,
+  // Corrections to subscription detection, one per recurring series.
+  `CREATE TABLE subscription_overrides (
+     -- "expense:<payee key>", see recurringPayeeKey
+     series_key   TEXT PRIMARY KEY,
+     subscription INTEGER NOT NULL CHECK (subscription IN (0, 1)),
+     -- Set for subscriptions added by hand: how often it bills, even if no schedule can be detected.
+     frequency    TEXT,
+     updated_at   TEXT NOT NULL
+   );`,
 ];
 
 export function openDb(path: string): Database {

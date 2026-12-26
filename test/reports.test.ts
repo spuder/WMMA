@@ -66,6 +66,33 @@ describe("recurring detection", () => {
     expect(items).toHaveLength(1);
     expect(items[0]).toMatchObject({ payee: "NETFLIX.COM 8842", kind: "expense", frequency: "monthly", amount_cents: 1599, next_date: "2026-12-12", monthly_cents: 1599, yearly_cents: 19188, status: "active", variable: false });
   });
+  test("tells subscriptions from bills, habits and income", () => {
+    const flag = (txns: HledgerTransaction[]) => detectRecurring(txns, { today }).map((i) => i.subscription);
+    expect(flag(monthly("NETFLIX", "12", 1599))).toEqual([true]);
+    // Steady price in a mixed category, or not categorized yet.
+    expect(flag(monthly("PLANET GYM", "03", 2500, 6, "Expenses:Fitness"))).toEqual([true]);
+    expect(flag(monthly("SPOTIFY", "03", 1199, 6, "Expenses:Uncategorized"))).toEqual([true]);
+    // Bills, varying amounts in a mixed category, frequent habits and income are not.
+    expect(flag(monthly("LANDLORD", "02", 185000, 6, "Expenses:Housing:Rent"))).toEqual([false]);
+    expect(flag(monthly("INSURER", "02", 12000, 6, "Expenses:Insurance:Personal"))).toEqual([false]);
+    expect(flag(monthly("CLOUDHOST", "11", 0, 6).map((t, i) => tx(t.tdate, "CLOUDHOST", "Expenses:Office", [4000, 5200, 4600, 5900, 4300, 5500][i]!)))).toEqual([false]);
+    expect(flag(["2026-10-21", "2026-10-28", "2026-11-04", "2026-11-11"].map((d) => tx(d, "BOWLING", "Expenses:Entertainment", 2000)))).toEqual([false]);
+    expect(flag(monthly("ACME PAYROLL", "01", -250000, 6, "Income:Salary"))).toEqual([false]);
+  });
+  test("overrides hide false positives and add missed subscriptions", () => {
+    const o = (key: string, subscription: boolean, frequency: "monthly" | "yearly" | null = null) => new Map([[key, { subscription, frequency }]]);
+    const raised = monthly("NETFLIX", "12", 1000).map((t, i) => (i === 5 ? tx(t.tdate, "NETFLIX", "Expenses:Subscriptions", 1600) : t));
+    // A subscription is priced at its latest charge; corrected to "not", it's still recurring, at the average.
+    expect(detectRecurring(raised, { today })[0]).toMatchObject({ subscription: true, price_cents: 1600, average_cents: 1100, yearly_cents: 19200 });
+    expect(detectRecurring(raised, { today, overrides: o("expense:netflix", false) })[0]).toMatchObject({ subscription: false, subscription_auto: true, detected: true, price_cents: 1100 });
+    // One charge has no schedule to detect; a frequency given by hand lists it.
+    const once = [tx("2026-11-03", "NEWMAG 77", "Expenses:Shopping", 4900)];
+    expect(detectRecurring(once, { today })).toEqual([]);
+    expect(detectRecurring(once, { today, overrides: o("expense:newmag", true, "yearly") })).toMatchObject([{ payee: "NEWMAG 77", subscription: true, detected: false, frequency: "yearly", next_date: "2027-11-03", price_cents: 4900, yearly_cents: 4900, status: "active" }]);
+    // Added by hand but long unpaid: still listed, as stopped.
+    const old = [tx("2026-03-03", "OLDMAG", "Expenses:Shopping", 500)];
+    expect(detectRecurring(old, { today, overrides: o("expense:oldmag", true, "monthly") })[0]).toMatchObject({ status: "inactive" });
+  });
   test("rules can match a recurring series' payee key", () => {
     const m = validateRuleMatch({ recurringKey: "spotify", amountMax: -1 });
     expect(ruleMatches(m, { payee: "SPOTIFY P9Z8 #1102", amount: cents(-999), account: "Assets:Checking:Main" })).toBe(true);
@@ -274,6 +301,39 @@ describe.skipIf(!hledgerWebBin)("report endpoints", () => {
   test("recurring endpoint", async () => {
     const r = (await call("GET", "/api/v1/reports/recurring")).json;
     expect(r).toMatchObject({ items: expect.any(Array), monthly_expense_cents: expect.any(Number) });
+  });
+
+  test("subscription corrections are stored, validated, audited and reversible", async () => {
+    const put = (body: unknown) => call("PUT", "/api/v1/recurring/subscription", body);
+    const ads = async () => (await call("GET", "/api/v1/reports/recurring")).json.items.find((i: any) => i.key === "expense:ads inc");
+    const candidates = async () => (await call("GET", "/api/v1/recurring/candidates")).json.payees.map((p: any) => p.key);
+    expect(await ads()).toBeUndefined();
+    expect(await candidates()).toEqual(["expense:grocer", "expense:ads inc"]);
+    expect(await put({ key: "expense:ads inc", subscription: true, frequency: "yearly" })).toMatchObject({ status: 200, json: { override: { subscription: true, frequency: "yearly" } } });
+    expect(await ads()).toMatchObject({ subscription: true, detected: false, frequency: "yearly", price_cents: 50000, next_date: "2027-02-10" });
+    expect(await candidates()).toEqual(["expense:grocer"]);
+    expect((await put({ key: "expense:ads inc", subscription: null })).json.override).toBeNull();
+    expect(await ads()).toBeUndefined();
+    expect(await Bun.file(ctx.store.paths.audit).text()).toContain("recurring.subscription.set");
+
+    // The switch on a transaction reads the same state; income has nothing to switch.
+    const txn = async (text: string) => (await call("GET", `/api/v1/transactions?text=${encodeURIComponent(text)}`)).json.transactions[0].wmma_id;
+    const status = async (text: string) => (await call("GET", `/api/v1/recurring/subscription?transaction=${await txn(text)}`)).json;
+    expect(await status("ADS INC")).toMatchObject({ key: "expense:ads inc", count: 1, subscription: false, detected: false, suggested_frequency: null, override: null });
+    await put({ key: "expense:ads inc", subscription: true, frequency: "yearly" });
+    expect(await status("ADS INC")).toMatchObject({ subscription: true, frequency: "yearly", next_date: "2027-02-10", override: { subscription: true, frequency: "yearly" } });
+    await put({ key: "expense:ads inc", subscription: null });
+    expect(await status("GROCER")).toMatchObject({ count: 3, suggested_frequency: "monthly" });
+    expect((await status("PAYROLL")).key).toBeNull();
+    expect((await call("GET", "/api/v1/recurring/subscription?transaction=nope")).status).toBe(404);
+    expect((await call("GET", "/api/v1/recurring/subscription")).status).toBe(400);
+
+    expect((await put({ key: "ads inc", subscription: true })).status).toBe(400);
+    expect((await put({ key: "income:payroll", subscription: true })).status).toBe(400);
+    expect((await put({ key: "expense:ads inc", subscription: "yes" })).status).toBe(400);
+    expect((await put({ key: "expense:ads inc", subscription: true, frequency: "fortnightly" })).status).toBe(400);
+    expect((await put({ key: "expense:ads inc", subscription: false, frequency: "monthly" })).status).toBe(400);
+    expect((await put({ key: "expense:nobody", subscription: true })).status).toBe(404);
   });
 
   // Runs last: it moves the grocery series from personal to acme.

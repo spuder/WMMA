@@ -14,7 +14,7 @@ import { ServiceError, type ServiceContext } from "./services/context";
 import { listEntities } from "./services/entities";
 import { recordTransfer, recordValuation, setBudgets } from "./services/ledger";
 import { budgetReport, cashflow, netWorth, pnl, spending } from "./services/reports";
-import { accountHistory, assignRecurring, businesses, overview, recurring, statement } from "./services/insights";
+import { accountHistory, assignRecurring, businesses, overview, recurring, setSubscription, statement } from "./services/insights";
 import { logoCoverage, prefetchLogos, setPayeeLogo } from "./services/logos";
 import { GLYPHS } from "./logos/seed";
 import { patchTransaction, searchTransactions, splitTransaction, updateMapping } from "./services/transactions";
@@ -86,7 +86,7 @@ export function buildMcpServer(ctx: ServiceContext, actor: string): McpServer {
   tool("get_overview", "Income and spending for a period (all time if from/to are omitted): totals, savings rate, top categories and merchants.", { entity: entity.optional(), from: date.optional(), to: date.optional() }, false, async (a) =>
     overview(ctx, { entity: a.entity ?? null, from: a.from ?? null, to: a.to ?? null }) as unknown as Promise<Json>,
   );
-  tool("get_recurring", "Detected recurring charges and income (subscriptions, bills, paychecks) with frequency, amount and next expected date.", { entity: entity.optional() }, false, async (a) =>
+  tool("get_recurring", "Detected recurring charges and income (subscriptions, bills, paychecks) with frequency, amount and next expected date. subscription is true for subscriptions (streaming, software, memberships) as opposed to bills, loans and habits.", { entity: entity.optional() }, false, async (a) =>
     recurring(ctx, { entity: a.entity ?? null }) as unknown as Promise<Json>,
   );
   tool("get_business_pnl", "Profit and loss for every entity side by side, with a net series per month.", { from: date.optional(), to: date.optional() }, false, async (a) =>
@@ -157,6 +157,13 @@ export function buildMcpServer(ctx: ServiceContext, actor: string): McpServer {
     { key: z.string(), entity, future: z.boolean().optional().describe("Also tag future charges (default true)") },
     true,
     async (a) => (await assignRecurring(ctx, actor, { key: a.key, entity: a.entity, ...(a.future !== undefined ? { future: a.future } : {}) })) as unknown as Json,
+  );
+  tool(
+    "set_subscription",
+    "Correct whether a payee's charges are a subscription (key from get_recurring, e.g. \"expense:netflix com\"): true, false, or null for automatic. To add one that get_recurring doesn't list, use expense:<payee in lower case, words with digits dropped> and give a frequency.",
+    { key: z.string(), subscription: z.boolean().nullable(), frequency: z.enum(["weekly", "biweekly", "monthly", "bimonthly", "quarterly", "semiannual", "yearly"]).optional() },
+    true,
+    async (a) => (await setSubscription(ctx, actor, { key: a.key, subscription: a.subscription, frequency: a.frequency ?? null })) as unknown as Json,
   );
   tool("record_valuation", "Record an asset's value as of a date (difference goes to Equity:Unrealized).", { account: z.string().describe("Account slug"), date, value: amount }, true, async (a) =>
     (await recordValuation(ctx, actor, { account: a.account, date: a.date, value: a.value })) as unknown as Json,

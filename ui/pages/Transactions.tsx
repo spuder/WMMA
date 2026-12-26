@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, catLabel, dayLabel, leaf, money, useApi } from "../api";
+import { SubscriptionToggle } from "../components/subscription";
 import { Avatar, CategoryPicker, CatName, CellMenu, ErrorBox, Icon, Loading, MenuOption, Sheet, toast } from "../components/ui";
 import { businessStyle, EntitySwitcher, go, transactionEntity, useApp, type Entity } from "../app";
 import { loadLogos, retryLogo, usePayeeLogo } from "../logos";
@@ -806,6 +807,7 @@ function TxnSheet({
               <CategoryPicker categories={categories} suggested={jevChoices} direction={s.amount < 0 ? "out" : "in"} onPick={(a) => void setCategory(a, catPostings[0]?.account)} />
             </div>
           )}
+          {s.amount < 0 && <SubscriptionToggle id={id} category={catPostings.map((p) => p.account).join()} />}
           <div class="card flat stack" style={{ gap: 8 }}>
             <div class="upper">Postings</div>
             {t.postings.map((p) => (

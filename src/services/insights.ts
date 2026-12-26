@@ -6,11 +6,11 @@
  *
  * Everything is computed from hledger's transactions in integer cents.
  */
-import type { AccountKind, EntityType } from "../db";
+import { type AccountKind, type EntityType, nowIso } from "../db";
 import type { HledgerTransaction } from "../hledger/web";
 import { validateDate } from "../journal/format";
 import * as M from "../money";
-import { KIND_PREFIX, recurringPayeeKey } from "../naming";
+import { KIND_PREFIX, recurringPayeeKey, UNCATEGORIZED_EXPENSE } from "../naming";
 import { TEMPLATES } from "../templates";
 import { getEntity, listAccounts } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
@@ -421,10 +421,23 @@ const FREQS: Array<{ f: Frequency; days: number; perYear: number; min: number; m
   { f: "yearly", days: 365.25, perYear: 1, min: 340, max: 390, need: 2 },
 ];
 
+/** A user's correction: whether a series is a subscription and, when added by hand, how often it bills. */
+export interface SubscriptionOverride {
+  subscription: boolean;
+  frequency: Frequency | null;
+}
+
 export interface RecurringItem {
   key: string;
   payee: string;
   kind: "expense" | "income";
+  /** A subscription (streaming, software, memberships) rather than a bill, loan or habit; see isSubscription. */
+  subscription: boolean;
+  /** What detection alone says, before any override. */
+  subscription_auto: boolean;
+  /** False when the series is only listed because it was added by hand. */
+  detected: boolean;
+  override: SubscriptionOverride | null;
   category: string;
   entity: string | null;
   /** True when the series' transactions are split across businesses. */
@@ -432,6 +445,8 @@ export interface RecurringItem {
   frequency: Frequency;
   amount_cents: number;
   average_cents: number;
+  /** Expected next amount: the latest charge for a steadily priced subscription (so price increases count in full), else the recent average. */
+  price_cents: number;
   variable: boolean;
   count: number;
   last_date: string;
@@ -440,6 +455,18 @@ export interface RecurringItem {
   yearly_cents: number;
   status: "active" | "late" | "inactive";
   history: Array<{ date: string; cents: number }>;
+}
+
+const SUBSCRIPTION_CATEGORY = /subscription|streaming|software|membership/i;
+/** Categories that hold subscriptions among other things: a steady price billed monthly or less often tells them apart. */
+const MAYBE_SUBSCRIPTION = [UNCATEGORIZED_EXPENSE, "Expenses:Entertainment", "Expenses:Fitness", "Expenses:Electronics", "Expenses:Personal", "Expenses:FunMoney", "Expenses:Shopping", "Expenses:Miscellaneous", "Expenses:Office", "Expenses:OtherBusiness"];
+
+/** Whether a recurring series is a subscription. Rent, utilities, insurance, loans, groceries etc. are not. */
+export function isSubscription(i: Pick<RecurringItem, "kind" | "category" | "frequency" | "variable">): boolean {
+  if (i.kind !== "expense") return false;
+  if (SUBSCRIPTION_CATEGORY.test(i.category)) return true;
+  if (i.variable || i.frequency === "weekly" || i.frequency === "biweekly") return false;
+  return MAYBE_SUBSCRIPTION.some((c) => i.category === c || i.category.startsWith(`${c}:`));
 }
 
 /** Group key for a payee (see recurringPayeeKey). */
@@ -465,12 +492,20 @@ function seriesOf(t: Txn, keep: (e: string | null) => boolean, keepCat: (a: stri
   return { kind, cents, mine, key: `${kind}:${pk}` };
 }
 
-/** Detect recurring income and charges: same payee, steady cadence, similar amounts. */
-export function detectRecurring(raw: HledgerTransaction[], q: Scope & { today: string }): RecurringItem[] {
+interface Series {
+  payee: string;
+  kind: "expense" | "income";
+  byDate: Map<string, number>;
+  cats: Map<string, number>;
+  ents: Map<string, number>;
+}
+
+/** Every payee's charges and income over the last ~2 years, keyed by series. */
+function groupSeries(raw: HledgerTransaction[], q: Scope & { today: string }): Map<string, Series> {
   const keep = scopeFilter(null, q);
   const keepCat = categoryFilter(q);
   const since = addDays(q.today, -800);
-  const groups = new Map<string, { payee: string; kind: "expense" | "income"; byDate: Map<string, number>; cats: Map<string, number>; ents: Map<string, number> }>();
+  const groups = new Map<string, Series>();
   for (const t of txns(raw)) {
     if (t.date < since || t.date > q.today) continue;
     const c = seriesOf(t, keep, keepCat);
@@ -483,44 +518,84 @@ export function detectRecurring(raw: HledgerTransaction[], q: Scope & { today: s
     if (mine[0]!.entity) g.ents.set(mine[0]!.entity, (g.ents.get(mine[0]!.entity) ?? 0) + 1);
     groups.set(key, g);
   }
+  return groups;
+}
+
+const history = (g: Series) => [...g.byDate].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, cents]) => ({ date, cents }));
+/** Median deviation from the median amount, relative to it. */
+function amountSpread(amounts: number[]): number {
+  const m = median(amounts);
+  return median(amounts.map((a) => Math.abs(a - m))) / m;
+}
+const nextCharge = (last: string, f: (typeof FREQS)[number]) => (f.days >= 28 ? addMonths(last, Math.round(f.days / 30.44)) : addDays(last, Math.round(f.days)));
+
+const gapsOf = (hist: Array<{ date: string }>) => hist.slice(1).map((h, i) => daysBetween(hist[i]!.date, h.date));
+/** The cadence the typical gap between charges points to. */
+function cadenceOf(gaps: number[]): (typeof FREQS)[number] | null {
+  if (gaps.length === 0) return null;
+  const med = median(gaps);
+  return FREQS.find((f) => med >= f.min && med <= f.max) ?? null;
+}
+
+/** The cadence of a series with a steady schedule and similar amounts, or null if it has none or stopped long ago. */
+function detectCadence(hist: Array<{ date: string; cents: number }>, today: string): (typeof FREQS)[number] | null {
+  if (hist.length < 2) return null;
+  const gaps = gapsOf(hist);
+  const freq = cadenceOf(gaps);
+  if (!freq || hist.length < freq.need) return null;
+  // Most gaps must fit the cadence (a skipped month counts as two).
+  const fits = gaps.filter((d) => (d >= freq.min && d <= freq.max) || (d >= freq.min * 2 && d <= freq.max * 2)).length;
+  if (fits / gaps.length < 0.75) return null;
+  if (amountSpread(hist.map((h) => h.cents)) > 0.35) return null;
+  if (daysBetween(nextCharge(hist.at(-1)!.date, freq), today) > freq.days * 1.5 + 7) return null; // stopped long ago
+  return freq;
+}
+
+/**
+ * Detect recurring income and charges: same payee, steady cadence, similar amounts.
+ * Overrides correct what counts as a subscription; one with a frequency lists the series even if nothing was detected.
+ */
+export function detectRecurring(raw: HledgerTransaction[], q: Scope & { today: string; overrides?: ReadonlyMap<string, SubscriptionOverride> }): RecurringItem[] {
   const out: RecurringItem[] = [];
-  for (const [key, g] of groups) {
-    const hist = [...g.byDate].sort((a, b) => (a[0] < b[0] ? -1 : 1)).map(([date, cents]) => ({ date, cents }));
-    if (hist.length < 2) continue;
-    const gaps = hist.slice(1).map((h, i) => daysBetween(hist[i]!.date, h.date));
-    const med = median(gaps);
-    const freq = FREQS.find((f) => med >= f.min && med <= f.max);
-    if (!freq || hist.length < freq.need) continue;
-    // Most gaps must fit the cadence (a skipped month counts as two).
-    const fits = gaps.filter((d) => (d >= freq.min && d <= freq.max) || (d >= freq.min * 2 && d <= freq.max * 2)).length;
-    if (fits / gaps.length < 0.75) continue;
+  for (const [key, g] of groupSeries(raw, q)) {
+    const hist = history(g);
+    const override = q.overrides?.get(key) ?? null;
+    const detected = detectCadence(hist, q.today);
+    const freq = override?.frequency ? FREQS.find((f) => f.f === override.frequency) : detected;
+    if (!freq) continue;
     const amounts = hist.map((h) => h.cents);
-    const m = median(amounts);
-    const spread = median(amounts.map((a) => Math.abs(a - m))) / m;
-    if (spread > 0.35) continue;
     const last = hist.at(-1)!;
-    const next = freq.days >= 28 ? addMonths(last.date, Math.round(freq.days / 30.44)) : addDays(last.date, Math.round(freq.days));
+    const next = nextCharge(last.date, freq);
     const overdue = daysBetween(next, q.today);
-    if (overdue > freq.days * 1.5 + 7) continue; // stopped long ago
     const status = overdue > Math.max(5, freq.days * 0.25) ? (overdue > freq.days * 0.75 + 5 ? "inactive" : "late") : "active";
     const recent = amounts.slice(-6);
     const average = Math.round(recent.reduce((a, b) => a + b, 0) / recent.length);
+    const category = [...g.cats].sort((a, b) => b[1] - a[1])[0]![0];
+    const variable = amountSpread(amounts) > 0.03;
+    const auto = isSubscription({ kind: g.kind, category, frequency: freq.f, variable });
+    const subscription = override?.subscription ?? auto;
+    const price = subscription && !variable ? last.cents : average;
     out.push({
       key,
       payee: g.payee,
       kind: g.kind,
-      category: [...g.cats].sort((a, b) => b[1] - a[1])[0]![0],
+      subscription,
+      subscription_auto: auto,
+      detected: detected !== null,
+      override,
+      category,
       entity: [...g.ents].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null,
       entity_mixed: g.ents.size > 1,
       frequency: freq.f,
       amount_cents: last.cents,
       average_cents: average,
-      variable: spread > 0.03,
+      price_cents: price,
+      variable,
       count: hist.length,
       last_date: last.date,
       next_date: next,
-      monthly_cents: Math.round((average * freq.perYear) / 12),
-      yearly_cents: average * freq.perYear,
+      monthly_cents: Math.round((price * freq.perYear) / 12),
+      yearly_cents: price * freq.perYear,
       status,
       history: hist.slice(-12),
     });
@@ -528,10 +603,76 @@ export function detectRecurring(raw: HledgerTransaction[], q: Scope & { today: s
   return out.sort((a, b) => (a.next_date < b.next_date ? -1 : a.next_date > b.next_date ? 1 : b.amount_cents - a.amount_cents));
 }
 
+type OverrideRow = { series_key: string; subscription: number; frequency: Frequency | null };
+const toOverride = (r: OverrideRow): SubscriptionOverride => ({ subscription: r.subscription === 1, frequency: r.frequency });
+const subscriptionOverrides = (ctx: ServiceContext) =>
+  new Map((ctx.db.query("SELECT series_key, subscription, frequency FROM subscription_overrides").all() as OverrideRow[]).map((r) => [r.series_key, toOverride(r)]));
+
+/** Payees that can be added as a subscription by hand: everything with a charge, most recent first. */
+export async function subscriptionCandidates(ctx: ServiceContext, q: Scope & { today?: string }) {
+  scopeFilter(ctx, q);
+  const today = q.today ?? isoToday();
+  const raw = await ctx.hledger.transactions();
+  const listed = new Set(detectRecurring(raw, { ...q, today, overrides: subscriptionOverrides(ctx) }).filter((i) => i.subscription).map((i) => i.key));
+  const payees = [...groupSeries(raw, { ...q, today })]
+    .filter(([key, g]) => g.kind === "expense" && !listed.has(key))
+    .map(([key, g]) => {
+      const hist = history(g);
+      const last = hist.at(-1)!;
+      return { key, payee: g.payee, count: hist.length, last_date: last.date, amount_cents: last.cents, frequency: detectCadence(hist, today)?.f ?? null, suggested_frequency: cadenceOf(gapsOf(hist))?.f ?? null };
+    })
+    .sort((a, b) => (a.last_date < b.last_date ? 1 : a.last_date > b.last_date ? -1 : a.payee.localeCompare(b.payee)));
+  return { payees };
+}
+
+/** Whether the merchant of a transaction is a subscription. `key` is null when it can't be one (income, refund, transfer, over ~2 years old). */
+export async function subscriptionStatus(ctx: ServiceContext, q: { transaction: string; today?: string }) {
+  const today = q.today ?? isoToday();
+  const raw = await ctx.hledger.transactions();
+  const t = txns(raw).find((x) => x.id === q.transaction);
+  if (!t) throw new ServiceError(`transaction ${JSON.stringify(q.transaction)} not found`, 404);
+  const series = seriesOf(t, () => true, () => true);
+  const g = series?.kind === "expense" ? groupSeries(raw, { today }).get(series.key) : undefined;
+  const hist = g ? history(g) : [];
+  const overrides = subscriptionOverrides(ctx);
+  const item = g && detectRecurring(raw, { today, overrides }).find((i) => i.key === series!.key);
+  return {
+    key: g ? series!.key : null,
+    payee: t.payee,
+    count: hist.length,
+    subscription: item?.subscription ?? false,
+    subscription_auto: item?.subscription_auto ?? false,
+    detected: item?.detected ?? false,
+    detected_frequency: detectCadence(hist, today)?.f ?? null,
+    suggested_frequency: cadenceOf(gapsOf(hist))?.f ?? null,
+    frequency: item?.frequency ?? null,
+    next_date: item?.next_date ?? null,
+    override: (g && overrides.get(series!.key)) ?? null,
+  };
+}
+
+/**
+ * Correct subscription detection for a series: true/false overrides it, null goes back to automatic.
+ * A frequency adds a series that isn't detected as recurring (one charge so far, irregular dates).
+ */
+export async function setSubscription(ctx: ServiceContext, actor: string, q: { key: string; subscription: boolean | null; frequency?: string | null }) {
+  if (!/^expense:.+$/.test(q.key)) throw new ServiceError("key must look like expense:<payee>");
+  const frequency = q.frequency ?? null;
+  if (frequency !== null && !FREQS.some((f) => f.f === frequency)) throw new ServiceError(`frequency must be one of ${FREQS.map((f) => f.f).join(", ")}`);
+  if (frequency !== null && q.subscription !== true) throw new ServiceError("frequency only applies when subscription is true");
+  if (q.subscription !== null && !txns(await ctx.hledger.transactions()).some((t) => seriesOf(t, () => true, () => true)?.key === q.key)) throw new ServiceError("no transactions found for this recurring series", 404);
+  const before = subscriptionOverrides(ctx).get(q.key) ?? null;
+  if (q.subscription === null) ctx.db.query("DELETE FROM subscription_overrides WHERE series_key = ?").run(q.key);
+  else ctx.db.query("INSERT OR REPLACE INTO subscription_overrides (series_key, subscription, frequency, updated_at) VALUES (?, ?, ?, ?)").run(q.key, q.subscription ? 1 : 0, frequency, nowIso());
+  const after = subscriptionOverrides(ctx).get(q.key) ?? null;
+  await ctx.audit.append({ actor, operation: "recurring.subscription.set", inputs: { key: q.key, subscription: q.subscription, frequency }, before, after });
+  return { key: q.key, override: after };
+}
+
 export async function recurring(ctx: ServiceContext, q: Scope & { today?: string }) {
   scopeFilter(ctx, q);
   const today = q.today ?? isoToday();
-  const items = detectRecurring(await ctx.hledger.transactions(), { entity: q.entity ?? null, entities: q.entities ?? null, exclude: q.exclude ?? null, excludeCategories: q.excludeCategories ?? null, today });
+  const items = detectRecurring(await ctx.hledger.transactions(), { entity: q.entity ?? null, entities: q.entities ?? null, exclude: q.exclude ?? null, excludeCategories: q.excludeCategories ?? null, today, overrides: subscriptionOverrides(ctx) });
   const live = items.filter((i) => i.status !== "inactive");
   const sum = (k: "expense" | "income") => live.filter((i) => i.kind === k).reduce((s, i) => s + i.monthly_cents, 0);
   return { entity: q.entity ?? null, today, items, monthly_expense_cents: sum("expense"), monthly_income_cents: sum("income") };
