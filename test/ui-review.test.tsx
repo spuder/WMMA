@@ -24,7 +24,7 @@ const queue: Item[] = [
   { wmma_id: "W0", jev_choices: [{ account: "Expenses:Shopping", probability: 0.8 }, { account: "Expenses:Food:Dining", probability: 0.1 }], date: "2026-03-01", payee: "CORNER CAFE", amount_cents: -900, account: "Assets:Checking:Main", entity: "personal", reason: "low confidence" },
 ];
 
-const posts: Array<{ id: string; account: string }> = [];
+const posts: Array<{ id: string; account: string; always?: string }> = [];
 const undone: string[] = [];
 let refreshes = 0;
 
@@ -38,8 +38,8 @@ beforeAll(() => {
     }
     const m = /\/api\/v1\/review\/(\w+)$/.exec(url);
     if (m && init?.method === "POST") {
-      const { account } = JSON.parse(String(init.body));
-      posts.push({ id: m[1]!, account });
+      const { account, always } = JSON.parse(String(init.body));
+      posts.push({ id: m[1]!, account, ...(always ? { always } : {}) });
       // The 3rd grocery accept teaches a rule that also sorts W5.
       const groceries = posts.filter((p) => p.account === "Expenses:Food:Groceries").length;
       const learned = account === "Expenses:Food:Groceries" && groceries === 3;
@@ -153,12 +153,19 @@ describe("swipe review on a phone", () => {
     expect(topCard()!.style.transform).toBe("translate(0px, 0px) rotate(0deg)");
     const shopping = [...document.querySelectorAll(".sheet .catbtn")].find((b) => b.textContent?.includes("Shopping")) as HTMLButtonElement;
     expect([...document.querySelectorAll(".sheet .catbtn")].some((b) => b.textContent?.includes("Salary"))).toBe(false); // money out: expenses only
+    //    "Always" in the list makes it a rule, here for this exact amount only.
+    (document.querySelector(".sheet .always input") as HTMLInputElement).click();
+    await until(() => $(".sheet .always .seg") !== null);
+    ([...document.querySelectorAll(".sheet .always .seg button")].find((b) => b.textContent === "Only $10.00") as HTMLButtonElement).click();
+    await until(() => $(".sheet .always .seg .active")?.textContent === "Only $10.00");
     shopping.click();
     await until(() => posts.length === 2);
-    expect(posts[1]).toEqual({ id: "W3", account: "Expenses:Shopping" });
+    expect(posts[1]).toEqual({ id: "W3", account: "Expenses:Shopping", always: "amount" });
+    await until(() => text().includes("Always: MYSTERY CO at $10.00 → Shopping"));
 
     // 5. Tap the accept button.
     await until(() => top().includes("$60.00"));
+    expect((topCard()!.querySelector(".always input") as HTMLInputElement).checked).toBe(false); // never carries over
     ($(".round.yes") as HTMLButtonElement).click();
     await until(() => posts.length === 3);
     expect(posts[2]).toEqual({ id: "W2", account: "Expenses:Food:Groceries" });

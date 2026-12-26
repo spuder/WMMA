@@ -5,6 +5,7 @@
  *
  * Learning: the 3rd time the same payee is accepted into the same category,
  * a rule is created (created_from: swipe) and applied to matching pending items.
+ * Accepting with "always" makes the rule straight away.
  */
 import { nowIso } from "../db";
 import { validateAccount } from "../journal/format";
@@ -130,10 +131,54 @@ export function ruleMatches(rule: RuleMatch, u: Pick<Uncategorized, "payee" | "a
 }
 
 export function listRules(ctx: ServiceContext): Rule[] {
-  // Manual rules take priority over learned ones; older first within each.
-  return (ctx.db.query("SELECT * FROM rules ORDER BY created_from = 'swipe', created_at, id").all() as Array<Omit<Rule, "match"> & { match: string }>).map(
+  // Manual rules take priority over learned ones, then rules for one exact amount over broader ones; older first within each.
+  const rules = (ctx.db.query("SELECT * FROM rules ORDER BY created_from = 'swipe', created_at, id").all() as Array<Omit<Rule, "match"> & { match: string }>).map(
     (r) => ({ ...r, match: JSON.parse(r.match) as RuleMatch }),
   );
+  const rank = (r: Rule) => (r.created_from === "swipe" ? 2 : 0) + (isExactAmount(r.match) ? 0 : 1);
+  return rules.sort((a, b) => rank(a) - rank(b));
+}
+
+const isExactAmount = (m: RuleMatch) => m.amountMin !== undefined && m.amountMin === m.amountMax;
+
+/** What an "always" choice covers: every payment to (or from) the payee, or only those of exactly this amount. */
+export type AlwaysScope = "payee" | "amount";
+
+/**
+ * The match for an "always" rule. Uses the recurring key, so a reference code that changes every
+ * month doesn't hide the payee, and the direction, so money back isn't filed as spending.
+ */
+export function alwaysMatch(payee: string, amount: Money, scope: AlwaysScope): RuleMatch {
+  const recurringKey = recurringPayeeKey(payee);
+  const cents = M.toCents(amount);
+  return {
+    // A name made only of digits and codes ("7-11") has no key: match its text instead.
+    ...(recurringKey ? { recurringKey } : { payeeContains: payee }),
+    ...(scope === "amount" ? { amountMin: cents, amountMax: cents } : cents < 0 ? { amountMax: -1 } : { amountMin: 1 }),
+  };
+}
+
+const sameMatch = (a: RuleMatch, b: RuleMatch) => {
+  const keys = new Set([...Object.keys(a), ...Object.keys(b)] as Array<keyof RuleMatch>);
+  return [...keys].every((k) => a[k] === b[k]);
+};
+
+/**
+ * Create the "always" rule, or take over the payee's existing one (which would otherwise win).
+ * `changed` is false when that rule already said so; `previous` is the rule as it was, for undo.
+ */
+async function teachAlways(ctx: ServiceContext, actor: string, u: Uncategorized, target: string, scope: AlwaysScope): Promise<{ rule: Rule; previous: Rule | null; changed: boolean }> {
+  const match = alwaysMatch(u.payee, u.amount, scope);
+  const key = payeeKey(u.payee);
+  const rules = listRules(ctx);
+  const previous =
+    rules.find((r) => sameMatch(r.match, match)) ?? (scope === "payee" && key ? rules.find((r) => sameMatch(r.match, { payeeKey: key })) : undefined) ?? null;
+  if (!previous) return { rule: await createRule(ctx, actor, { match, target }), previous: null, changed: true };
+  if (previous.target_account === target && previous.created_from === "manual" && sameMatch(previous.match, match)) return { rule: previous, previous, changed: false };
+  ctx.db.query("UPDATE rules SET match = ?, target_account = ?, created_from = 'manual' WHERE id = ?").run(JSON.stringify(match), target, previous.id);
+  const rule = listRules(ctx).find((r) => r.id === previous.id)!;
+  await ctx.audit.append({ actor, operation: "rule.update", inputs: { id: rule.id, match, target }, before: previous, after: rule });
+  return { rule, previous, changed: true };
 }
 
 export function validateRuleMatch(v: unknown): RuleMatch {
@@ -192,7 +237,7 @@ export async function upsertRecurringRule(
   input: { recurringKey: string; kind: "expense" | "income"; target: string; entity: string },
 ): Promise<{ rule: Rule; created: boolean }> {
   const match: RuleMatch = { recurringKey: input.recurringKey, ...(input.kind === "expense" ? { amountMax: -1 } : { amountMin: 1 }) };
-  const existing = listRules(ctx).find((r) => r.match.recurringKey === input.recurringKey && (input.kind === "expense" ? r.match.amountMax !== undefined : r.match.amountMin !== undefined));
+  const existing = listRules(ctx).find((r) => r.match.recurringKey === input.recurringKey && !isExactAmount(r.match) && (input.kind === "expense" ? r.match.amountMax !== undefined : r.match.amountMin !== undefined));
   if (!existing) return { rule: await createRule(ctx, actor, { match, target: input.target, entityOverride: input.entity }), created: true };
   checkTarget(input.target);
   if (!getEntity(ctx, input.entity)) throw new ServiceError(`unknown entity ${JSON.stringify(input.entity)}`, 404);
@@ -536,6 +581,7 @@ export function listReview(ctx: ServiceContext, status = "pending", limit = 200,
 
 export interface ReviewResult {
   item: ReviewItem;
+  /** The rule this taught: new, or an existing one changed by "always". */
   ruleCreated: Rule | null;
   autoResolved: string[];
 }
@@ -552,6 +598,8 @@ interface UndoRecord extends UndoTxn {
   payeeKey: string;
   rule: string | null;
   auto: UndoTxn[];
+  /** Set when "always" made the rule: what it matched, and the rule it replaced, if any. */
+  always?: { match: RuleMatch; previous: Rule | null };
 }
 
 const catBy = (txns: HledgerTransaction[], wmmaId: string): string | null => {
@@ -559,8 +607,8 @@ const catBy = (txns: HledgerTransaction[], wmmaId: string): string | null => {
   return new Map(t?.ttags ?? []).get("cat_by") ?? null;
 };
 
-/** Accept Jev's pick or change it (a "swipe"). */
-export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: string, account: string): Promise<ReviewResult> {
+/** Accept Jev's pick or change it (a "swipe"). With `always`, also make a rule for the payee right away. */
+export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: string, account: string, always?: AlwaysScope): Promise<ReviewResult> {
   checkTarget(account);
   const row = ctx.db.query("SELECT * FROM review_queue WHERE wmma_id = ?").get(wmmaId) as Record<string, unknown> | null;
   if (!row) throw new ServiceError("not found", 404);
@@ -581,30 +629,42 @@ export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: 
 
   let ruleCreated: Rule | null = null;
   const autoResolved: string[] = [];
+  /** Give the rule's category to everything else in the queue it matches. */
+  const applyToQueue = async (rule: Rule) => {
+    const current = await ctx.hledger.transactions();
+    const queued = new Map(listReview(ctx, "pending", 1_000_000).map((r) => [r.wmma_id, r]));
+    for (const p of findUncategorized(current)) {
+      const q = queued.get(p.wmmaId);
+      if (!q || !ruleMatches(rule.match, p)) continue;
+      await apply(ctx, p, account, { cat_by: "rule" });
+      ctx.db.query("UPDATE review_queue SET status = 'accepted', chosen = ?, reason = 'rule', resolved_at = ? WHERE wmma_id = ?").run(account, nowIso(), p.wmmaId);
+      ctx.db.query("UPDATE rules SET hit_count = hit_count + 1 WHERE id = ?").run(rule.id);
+      autoResolved.push(p.wmmaId);
+      undo.auto.push({ wmmaId: p.wmmaId, from: p.uncategorized, catBy: catBy(current, p.wmmaId), reason: q.reason });
+      saveUndo();
+    }
+  };
+  if (always) {
+    const taught = await teachAlways(ctx, actor, u, account, always);
+    if (taught.changed) {
+      ruleCreated = taught.rule;
+      undo.rule = taught.rule.id;
+      undo.always = { match: taught.rule.match, previous: taught.previous };
+      saveUndo();
+      await applyToQueue(taught.rule);
+    }
+  }
   if (key) {
     ctx.db
       .query("INSERT INTO swipe_counts (payee_key, target_account, accepted_count) VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET accepted_count = accepted_count + 1")
       .run(key, account);
     const { accepted_count } = ctx.db.query("SELECT accepted_count FROM swipe_counts WHERE payee_key = ? AND target_account = ?").get(key, account) as { accepted_count: number };
-    const exists = listRules(ctx).some((r) => r.match.payeeKey === key);
+    const exists = ruleCreated !== null || listRules(ctx).some((r) => r.match.payeeKey === key || ruleMatches(r.match, u));
     if (accepted_count >= SWIPES_FOR_RULE && !exists) {
       ruleCreated = await createRule(ctx, actor, { match: { payeeKey: key }, target: account, createdFrom: "swipe" });
       undo.rule = ruleCreated.id;
       saveUndo();
-      // Apply the new rule to other pending items from the same payee.
-      const current = await ctx.hledger.transactions();
-      const pending = findUncategorized(current);
-      const queued = new Map(listReview(ctx).map((r) => [r.wmma_id, r]));
-      for (const p of pending) {
-        const q = queued.get(p.wmmaId);
-        if (!q || payeeKey(p.payee) !== key) continue;
-        await apply(ctx, p, account, { cat_by: "rule" });
-        ctx.db.query("UPDATE review_queue SET status = 'accepted', chosen = ?, reason = 'rule', resolved_at = ? WHERE wmma_id = ?").run(account, nowIso(), p.wmmaId);
-        ctx.db.query("UPDATE rules SET hit_count = hit_count + 1 WHERE id = ?").run(ruleCreated.id);
-        autoResolved.push(p.wmmaId);
-        undo.auto.push({ wmmaId: p.wmmaId, from: p.uncategorized, catBy: catBy(current, p.wmmaId), reason: q.reason });
-        saveUndo();
-      }
+      await applyToQueue(ruleCreated);
     }
   }
 
@@ -612,7 +672,7 @@ export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: 
   await ctx.audit.append({
     actor,
     operation: "review.resolve",
-    inputs: { wmmaId, account },
+    inputs: { wmmaId, account, ...(always ? { always } : {}) },
     before: { account: u.uncategorized, status: item.status },
     after: { account, status, ruleCreated: ruleCreated?.id ?? null, autoResolved },
   });
@@ -646,9 +706,15 @@ export async function undoReview(ctx: ServiceContext, actor: string, wmmaId: str
   if (!untouched(wmmaId, "swipe")) throw new ServiceError("this transaction was changed since, so it can't be undone", 409);
 
   // A rule the user has since made their own (manual, or another category) stays, and so does what it sorted.
-  const rule = undo.rule ? listRules(ctx).find((r) => r.id === undo.rule && r.created_from === "swipe" && r.target_account === account) : undefined;
+  const always = undo.always;
+  const rule = undo.rule
+    ? listRules(ctx).find((r) => r.id === undo.rule && r.target_account === account && (always ? sameMatch(r.match, always.match) : r.created_from === "swipe"))
+    : undefined;
   const restore = [undo, ...(rule ? undo.auto.filter((a) => untouched(a.wmmaId, "rule")) : [])];
-  if (rule) ctx.db.query("DELETE FROM rules WHERE id = ?").run(rule.id);
+  if (rule && always?.previous) {
+    const p = always.previous;
+    ctx.db.query("UPDATE rules SET match = ?, target_account = ?, created_from = ?, hit_count = ? WHERE id = ?").run(JSON.stringify(p.match), p.target_account, p.created_from, p.hit_count, p.id);
+  } else if (rule) ctx.db.query("DELETE FROM rules WHERE id = ?").run(rule.id);
   ctx.db.query("UPDATE swipe_counts SET accepted_count = max(accepted_count - 1, 0) WHERE payee_key = ? AND target_account = ?").run(undo.payeeKey, account);
   for (const r of restore) {
     const t = byId.get(r.wmmaId)!;

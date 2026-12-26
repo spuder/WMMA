@@ -272,9 +272,11 @@ Object.assign(routes, {
     return Response.json({ items: listReview(ctx, status, limit, order) });
   },
   "POST /api/v1/review/:id": async (req, identity, ctx, params) => {
-    const body = (await jsonBody(req)) as { account?: unknown } | undefined;
+    const body = (await jsonBody(req)) as { account?: unknown; always?: unknown } | undefined;
     if (typeof body?.account !== "string") bad("account is required");
-    return Response.json(await resolveReview(ctx, identity.login, params["id"]!, body.account));
+    const always = body.always;
+    if (always !== undefined && always !== "payee" && always !== "amount") bad('always must be "payee" or "amount"');
+    return Response.json(await resolveReview(ctx, identity.login, params["id"]!, body.account, always as "payee" | "amount" | undefined));
   },
   /** Take back a swipe, including a rule it created. */
   "POST /api/v1/review/:id/undo": async (_req, identity, ctx, params) => Response.json(await undoReview(ctx, identity.login, params["id"]!)),

@@ -11,7 +11,7 @@ import { JournalStore } from "../src/journal/store";
 import { cents } from "../src/money";
 import { createFetchHandler } from "../src/server";
 import { importQfx } from "../src/services/bank-imports";
-import { allowedCategories, describeAccount, findUncategorized, listReview, payeeKey, resolveReview, ruleMatches, undoReview } from "../src/services/categorize";
+import { allowedCategories, createRule, describeAccount, findUncategorized, listReview, listRules, payeeKey, resolveReview, ruleMatches, undoReview } from "../src/services/categorize";
 import { patchTransaction } from "../src/services/transactions";
 import type { ServiceContext } from "../src/services/context";
 import { freePort, hledgerBin, hledgerWebBin } from "./helpers";
@@ -441,6 +441,90 @@ describe.skipIf(!hledgerWebBin)("categorization pipeline (M4 done-when)", () => 
     const rules = (await (await send("GET", "/rules")).json()) as any;
     expect(rules.rules.some((r: any) => r.id === r1.rule.id)).toBe(false);
     expect((await send("POST", `/transactions/${a}/similar`, { category: "Expenses:Uncategorized" })).status).toBe(400);
+  });
+
+  test("\"always\" in review teaches a rule at once, for the payee or one exact amount, and can be undone", async () => {
+    const handler = createFetchHandler(ctx);
+    const send = async (path: string, body?: unknown) => {
+      const res = await handler(new Request(`http://x/api/v1${path}`, { method: "POST", headers: auth, body: JSON.stringify(body ?? {}) }));
+      return { status: res.status, json: (await res.json()) as any };
+    };
+    const saved = ctx.jev;
+    ctx.jev = null; // nothing but rules can categorize here
+    const load = (name: string, rows: Array<[string, string, string, string]>) => importQfx(ctx, me, { filename: `${name}.qfx`, content: qfx("1001", rows) });
+    const item = (payee: string, cents?: number) => listReview(ctx, "pending", 1000).find((i) => i.payee === payee && (cents === undefined || i.amount_cents === cents))!;
+    const catOf = async (id: string) =>
+      (await ctx.hledger.transactions()).find((t) => new Map(t.ttags).get("wmma_id") === id)!.tpostings.find((p) => /^(Income|Expenses):/.test(p.paccount))!.paccount;
+    try {
+      await load("oct", [
+        ["P1", "2026-10-01", "-80.00", "WATERCO AUTOPAY X7K2"],
+        ["P2", "2026-10-15", "-81.00", "WATERCO AUTOPAY B9QQ"],
+        ["P3", "2026-10-16", "12.00", "WATERCO AUTOPAY C1ZZ"],
+        ["P4", "2026-10-17", "-64.00", "PAYAPP"],
+        ["P5", "2026-10-18", "-20.00", "PAYAPP"],
+        ["P6", "2026-10-19", "-64.00", "PAYAPP"],
+      ]);
+      const [p1, p2, p3] = [item("WATERCO AUTOPAY X7K2"), item("WATERCO AUTOPAY B9QQ"), item("WATERCO AUTOPAY C1ZZ")];
+      expect((await send(`/review/${p1.wmma_id}`, { account: "Expenses:Bills:Water", always: "yes" })).status).toBe(400);
+
+      // Once is enough: other queued charges follow, whatever their reference code; money back doesn't.
+      const { json: r } = await send(`/review/${p1.wmma_id}`, { account: "Expenses:Bills:Water", always: "payee" });
+      expect(r.ruleCreated).toMatchObject({ match: { recurringKey: "waterco autopay", amountMax: -1 }, target_account: "Expenses:Bills:Water", created_from: "manual" });
+      expect(r.autoResolved).toEqual([p2.wmma_id]);
+      expect(item(p3.payee)).toBeDefined();
+
+      // Undo takes back the rule and what it sorted; doing it again works.
+      const undone = (await send(`/review/${p1.wmma_id}/undo`)).json;
+      expect(undone.ruleRemoved).toBe(true);
+      expect(undone.items.map((i: any) => i.wmma_id)).toEqual([p1.wmma_id, p2.wmma_id]);
+      expect(listRules(ctx).some((x) => x.match.recurringKey === "waterco autopay")).toBe(false);
+      await send(`/review/${p1.wmma_id}`, { account: "Expenses:Bills:Water", always: "payee" });
+
+      // One exact amount: the other payment to the same payee still needs a decision.
+      const p4 = item("PAYAPP", -6400);
+      const amt = (await send(`/review/${p4.wmma_id}`, { account: "Expenses:Gifts", always: "amount" })).json;
+      expect(amt.ruleCreated.match).toEqual({ recurringKey: "payapp", amountMin: -6400, amountMax: -6400 });
+      expect(amt.autoResolved).toHaveLength(1);
+      const p5 = item("PAYAPP", -2000);
+      expect(p5).toBeDefined();
+      // A broader rule made afterwards doesn't override the exact one.
+      await send(`/review/${p5.wmma_id}`, { account: "Expenses:Shopping", always: "payee" });
+
+      // Next month nothing has to be told again.
+      const next = await load("nov", [
+        ["Q1", "2026-11-01", "-83.00", "WATERCO AUTOPAY M4RT"],
+        ["Q2", "2026-11-17", "-64.00", "PAYAPP"],
+        ["Q3", "2026-11-18", "-33.00", "PAYAPP"],
+      ]);
+      expect(next.categorization).toMatchObject({ byRule: 3, queued: 0, jevCalls: 0 });
+      const nov = (await ctx.hledger.transactions()).filter((t) => t.tdate.startsWith("2026-11"));
+      expect(nov.map((t) => t.tpostings.find((p) => p.paccount.startsWith("Expenses:"))!.paccount).sort()).toEqual(["Expenses:Bills:Water", "Expenses:Gifts", "Expenses:Shopping"]);
+
+      // Correcting one later from Transactions changes that same rule instead of adding one that loses to it.
+      const count = listRules(ctx).length;
+      const fix = (await send(`/transactions/${p1.wmma_id}/similar`, { category: "Expenses:Bills:Internet", createRule: true })).json;
+      expect(fix).toMatchObject({ ruleCreated: false, rule: { target_account: "Expenses:Bills:Internet" } });
+      expect(listRules(ctx).length).toBe(count);
+    } finally {
+      ctx.jev = saved ?? null;
+    }
+  });
+
+  test("\"always\" takes over a learned rule that said otherwise, and undo gives it back", async () => {
+    const saved = ctx.jev;
+    ctx.jev = null;
+    try {
+      await importQfx(ctx, me, { filename: "dec.qfx", content: qfx("1001", [["R1", "2026-12-01", "-40.00", "TAKEOVER #1"]]) });
+    } finally {
+      ctx.jev = saved ?? null;
+    }
+    const id = listReview(ctx, "pending", 1000).find((i) => i.payee === "TAKEOVER #1")!.wmma_id;
+    const old = await createRule(ctx, me, { match: { payeeKey: "takeover" }, target: "Expenses:Shopping", createdFrom: "swipe" });
+    const r = await resolveReview(ctx, me, id, "Expenses:Gifts", "payee");
+    expect(r.ruleCreated).toMatchObject({ id: old.id, target_account: "Expenses:Gifts", created_from: "manual" });
+    await undoReview(ctx, me, id);
+    expect(listRules(ctx).find((x) => x.id === old.id)).toEqual(old);
+    expect(listReview(ctx, "pending", 1000).some((i) => i.wmma_id === id)).toBe(true);
   });
 
   test.skipIf(!hledgerBin)("journals pass hledger check --strict after rewrites", () => {

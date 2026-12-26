@@ -3,6 +3,7 @@
  * Jev's top pick selected. Tapping another suggestion only selects it.
  * Swipe right or Accept = accept the selected one, or choose a category when there is no suggestion. Swipe left = decide later (the card
  * goes to the back of the deck). The middle button picks another category.
+ * "Always" turns the choice into a rule for the payee, at any amount or only this one.
  * Newest transactions come first, so the milestones (today, this week, …)
  * clear one after another; accepts feed the 3-swipe rule learning on the server.
  */
@@ -30,6 +31,9 @@ interface Step {
   later: string[];
   streak: number;
 }
+
+/** "Always": make the choice a rule for the payee, at any amount or only this one. */
+type Always = "payee" | "amount";
 
 const THRESHOLD = 96;
 /** Transactions per /categorize request during "Ask Jev"; the button loops through all of them. */
@@ -88,6 +92,8 @@ export function Review() {
   const [picker, setPicker] = useState(false);
   /** The suggestion tapped on the current card; until one is tapped, Jev's top pick is selected. */
   const [picked, setPicked] = useState<{ id: string; account: string } | null>(null);
+  /** "Always" as set on one card; it never carries over to the next. */
+  const [alwaysFor, setAlwaysFor] = useState<{ id: string; scope: Always } | null>(null);
   const [editingEntity, setEditingEntity] = useState<string | null>(null);
   const [notes, setNotes] = useState<Record<string, string | null>>({});
   const [busy, setBusy] = useState(false);
@@ -165,6 +171,8 @@ export function Review() {
   }, [items, entity, later]);
   const card = queue[0];
   const selected = card && ((picked?.id === card.wmma_id && card.jev_choices.find((c) => c.account === picked.account)) || card.jev_choices[0]);
+  const always = card && alwaysFor?.id === card.wmma_id ? alwaysFor.scope : null;
+  const setAlways = (scope: Always | null) => card && !busy && setAlwaysFor(scope && { id: card.wmma_id, scope });
   const entityName = (slug: string | null) => entities.find((e) => e.slug === slug)?.name ?? slug ?? "—";
 
   const tiers = useMemo(
@@ -242,8 +250,9 @@ export function Review() {
   async function resolve(item: Item, account: string, direction: "right" | "up") {
     setBusy(true);
     setFly(direction);
+    const scope = alwaysFor?.id === item.wmma_id ? alwaysFor.scope : null;
     try {
-      const r = await api<{ ruleCreated: { match: { payeeKey?: string } } | null; autoResolved: string[] }>(`/review/${item.wmma_id}`, { body: { account } });
+      const r = await api<{ ruleCreated: { match: { payeeKey?: string } } | null; autoResolved: string[] }>(`/review/${item.wmma_id}`, { body: { account, ...(scope ? { always: scope } : {}) } });
       await new Promise((res) => setTimeout(res, 220));
       const gone = new Set([item.wmma_id, ...r.autoResolved]);
       const goneDates = (items ?? []).filter((x) => gone.has(x.wmma_id)).map((x) => x.date);
@@ -252,10 +261,15 @@ export function Review() {
       setStreak((n) => n + 1);
       setHistory((h) => [...h, { item, account, later, streak }]);
       updateLater((ids) => ids.filter((id) => !gone.has(id)));
-      if (r.ruleCreated) {
-        setLearned((n) => n + 1);
+      if (scope) setAlwaysFor(null);
+      if (r.ruleCreated) setLearned((n) => n + 1);
+      if (scope || r.ruleCreated) {
         const extra = r.autoResolved.length ? ` · ${r.autoResolved.length} more sorted` : "";
-        toast(`Learned: “${r.ruleCreated.match.payeeKey}” → ${leaf(account)}${extra}`);
+        toast(
+          scope
+            ? `Always: ${item.payee}${scope === "amount" ? ` at ${money(Math.abs(item.amount_cents))}` : ""} → ${catLabel(account)}${extra}`
+            : `Learned: “${r.ruleCreated!.match.payeeKey}” → ${leaf(account)}${extra}`,
+        );
       }
       refreshReview();
     } catch (e) {
@@ -307,7 +321,7 @@ export function Review() {
         });
         if (r.ruleRemoved) setLearned((n) => Math.max(0, n - 1));
         const others = r.items.length - 1;
-        toast(`Undid ${item.payee} → ${leaf(account)}${r.ruleRemoved ? " · rule removed" : ""}${others > 0 ? ` · ${others} more back in review` : ""}`);
+        toast(`Undid ${item.payee} → ${leaf(account)}${r.ruleRemoved ? " · rule undone" : ""}${others > 0 ? ` · ${others} more back in review` : ""}`);
         refreshReview();
       }
       updateLater(() => lastStep.later);
@@ -335,6 +349,7 @@ export function Review() {
       if (e.metaKey || e.ctrlKey || e.altKey) return; // browser shortcuts such as ⌘C
       if (e.key === "ArrowRight") accept();
       else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "s") deferCard();
+      else if (e.key.toLowerCase() === "a") setAlways(always ? null : "payee");
       else if (e.key === "ArrowDown" || e.key.toLowerCase() === "c" || e.key === "/") {
         e.preventDefault();
         choose();
@@ -488,6 +503,9 @@ export function Review() {
                 note={notes[card.wmma_id]}
                 onSaveNote={(note) => saveNote(card, note)}
               />
+              <div onPointerDown={(e) => e.stopPropagation()}>
+                <AlwaysToggle item={card} account={selected?.account} value={always} onChange={setAlways} />
+              </div>
             </div>
           </div>
 
@@ -510,7 +528,7 @@ export function Review() {
             </button>
           </div>
           <div class="muted tiny hide-sm">
-            <span class="kbd">←</span> later · <span class="kbd">↓</span> other category · <span class="kbd">→</span> accept · <span class="kbd">⌘Z</span> undo
+            <span class="kbd">←</span> later · <span class="kbd">↓</span> other category · <span class="kbd">→</span> accept · <span class="kbd">A</span> always · <span class="kbd">⌘Z</span> undo
           </div>
         </div>
       )}
@@ -519,15 +537,18 @@ export function Review() {
 
       <Sheet open={picker} onClose={() => setPicker(false)} title={card ? `Categorize ${card.payee}` : "Categorize"}>
         {card && (
-          <CategoryPicker
-            categories={categories}
-            suggested={card.jev_choices}
-            direction={card.amount_cents < 0 ? "out" : "in"}
-            onPick={(a) => {
-              setPicker(false);
-              resolve(card, a, "up");
-            }}
-          />
+          <>
+            <AlwaysToggle item={card} value={always} onChange={setAlways} />
+            <CategoryPicker
+              categories={categories}
+              suggested={card.jev_choices}
+              direction={card.amount_cents < 0 ? "out" : "in"}
+              onPick={(a) => {
+                setPicker(false);
+                resolve(card, a, "up");
+              }}
+            />
+          </>
         )}
       </Sheet>
     </div>
@@ -621,6 +642,30 @@ function Celebration({ title, badge, next }: { title: string; badge: string; nex
         <strong>{title}!</strong>
         <span>{next ? `Next: ${next.label} · ${next.left} to go` : "Everything is sorted 🙌"}</span>
       </div>
+    </div>
+  );
+}
+
+/** "Always use this for the payee": turns the choice into a rule, optionally for this exact amount only. */
+function AlwaysToggle({ item, account, value, onChange }: { item: Item; account?: string | undefined; value: Always | null; onChange: (v: Always | null) => void }) {
+  return (
+    <div class={`always${value ? " on" : ""}`}>
+      <label>
+        <input type="checkbox" checked={value !== null} onChange={(e) => onChange((e.target as HTMLInputElement).checked ? "payee" : null)} />
+        <span>
+          Always use {account ? <strong>{catLabel(account)}</strong> : "the category I pick"} for {item.payee}
+        </span>
+      </label>
+      {value && (
+        <div class="seg" role="group" aria-label="Which transactions">
+          <button type="button" class={value === "payee" ? "active" : ""} aria-pressed={value === "payee"} onClick={() => onChange("payee")}>
+            Any amount
+          </button>
+          <button type="button" class={value === "amount" ? "active" : ""} aria-pressed={value === "amount"} onClick={() => onChange("amount")}>
+            Only {money(Math.abs(item.amount_cents))}
+          </button>
+        </div>
+      )}
     </div>
   );
 }
