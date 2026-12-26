@@ -660,7 +660,8 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 @keyframes chip-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
 @keyframes badge-pop { 0% { transform: scale(0.3) rotate(-30deg); } 60% { transform: scale(1.35) rotate(8deg); } 100% { transform: scale(1) rotate(0); } }
 
-.celebrate { position: fixed; inset: 0; z-index: 60; display: grid; place-items: center; pointer-events: none; overflow: hidden; animation: celebrate-fade 2.6s ease forwards; }
+/* Sits over the top bar and quest strip, so the next card stays readable underneath. */
+.celebrate { position: fixed; inset: 0; z-index: 60; display: grid; place-items: start center; align-content: start; padding-top: calc(44px + env(safe-area-inset-top)); pointer-events: none; overflow: hidden; animation: celebrate-fade 2.2s ease forwards; }
 @keyframes celebrate-fade { 0%, 85% { opacity: 1; } 100% { opacity: 0; } }
 .confetti i {
   position: absolute; top: -16px; width: 9px; height: 14px; border-radius: 2px; opacity: 0.95;
@@ -672,20 +673,20 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
   to { transform: translate(var(--drift), 105vh) rotate(var(--rot)); }
 }
 .celebrate-card {
-  position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 22px 30px 20px; border-radius: 26px;
-  background: var(--surface); box-shadow: var(--shadow-lg); text-align: center; animation: celebrate-in 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.5);
+  position: relative; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 14px 26px 12px; border-radius: 22px;
+  background: var(--surface); box-shadow: var(--shadow-lg); text-align: center; animation: celebrate-in 0.4s cubic-bezier(0.2, 0.9, 0.3, 1.5);
 }
-.celebrate-card strong { font-size: 24px; letter-spacing: -0.02em; }
+.celebrate-card strong { font-size: 20px; letter-spacing: -0.02em; }
 .celebrate-card > span { color: var(--muted); font-size: 14px; }
 @keyframes celebrate-in { from { transform: scale(0.4) translateY(30px); opacity: 0; } }
-.celebrate-badge { position: relative; display: grid; place-items: center; width: 96px; height: 96px; margin-top: -60px; }
+.celebrate-badge { position: relative; display: grid; place-items: center; width: 72px; height: 72px; margin-top: -46px; }
 .celebrate-badge .badge-emoji {
-  position: relative; display: grid; place-items: center; width: 84px; height: 84px; border-radius: 50%; font-size: 46px;
+  position: relative; display: grid; place-items: center; width: 64px; height: 64px; border-radius: 50%; font-size: 35px;
   background: radial-gradient(circle at 30% 25%, #fff6c8, #facc15 45%, #f59e0b); box-shadow: 0 8px 26px color-mix(in srgb, #f59e0b 55%, transparent);
-  animation: badge-pop 0.8s cubic-bezier(0.2, 0.9, 0.3, 1.7) 0.15s both;
+  animation: badge-pop 0.5s cubic-bezier(0.2, 0.9, 0.3, 1.7) 0.1s both;
 }
 .celebrate-badge .rays {
-  position: absolute; inset: -34px; border-radius: 50%;
+  position: absolute; inset: -26px; border-radius: 50%;
   background: repeating-conic-gradient(from 0deg, color-mix(in srgb, #facc15 55%, transparent) 0 10deg, transparent 10deg 30deg);
   mask: radial-gradient(circle, #000 35%, transparent 70%); -webkit-mask: radial-gradient(circle, #000 35%, transparent 70%);
   animation: rays-spin 6s linear infinite, fade 0.4s;
