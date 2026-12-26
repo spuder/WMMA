@@ -1,9 +1,10 @@
 /** Building blocks shared by the report pages: ranges, KPI cards, breakdown bars, summaries, charts. */
 import type { ComponentChildren } from "preact";
 import { useCallback, useEffect, useState } from "preact/hooks";
-import { CATEGORY_GROUPS, catLabel, categoryMeta, compact, dayLabel, humanize, money, monthEnd, monthShift, monthStart, store, thisMonth, today, useApi } from "../api";
+import { CATEGORY_GROUPS, catEmoji, catLabel, categoryMeta, compact, dayLabel, humanize, money, monthEnd, monthShift, monthStart, store, thisMonth, today, useApi } from "../api";
 import { businessStyle, go, useApp } from "../app";
-import { Chart, type Theme, useTheme } from "./chart";
+import { Chart, esc, mix, type Theme, useTheme } from "./chart";
+import { type Kind, openDrill } from "./drill";
 import { Avatar, CatName, CellMenu, Icon, Loading, MenuOption } from "./ui";
 
 // ---- query strings & ranges -------------------------------------------------
@@ -341,15 +342,18 @@ export const pct = (n: number | null | undefined, digits = 1) => (n === null || 
 
 // ---- KPI & summary cards -------------------------------------------------------
 
-export function Kpis({ items }: { items: Array<{ label: string; value: ComponentChildren; tone?: "in" | "out" | "neg" | "" }> }) {
+export function Kpis({ items }: { items: Array<{ label: string; value: ComponentChildren; tone?: "in" | "out" | "neg" | ""; onClick?: (() => void) | undefined }> }) {
   return (
     <div class="kpis">
-      {items.map((k) => (
-        <div class="card kpi">
-          <div class={`kpi-value num ${k.tone ?? ""}`}>{k.value}</div>
-          <div class="kpi-label">{k.label}</div>
-        </div>
-      ))}
+      {items.map((k) => {
+        const Tag = k.onClick ? "button" : "div";
+        return (
+          <Tag class={`card kpi${k.onClick ? " tap" : ""}`} onClick={k.onClick}>
+            <div class={`kpi-value num ${k.tone ?? ""}`}>{k.value}</div>
+            <div class="kpi-label">{k.label}</div>
+          </Tag>
+        );
+      })}
     </div>
   );
 }
@@ -396,7 +400,7 @@ export const BY_OPTIONS: Array<[By, string]> = [
   ["group", "Group"],
   ["merchant", "Merchant"],
 ];
-const GROUP_EMOJI: Record<string, string> = {
+export const GROUP_EMOJI: Record<string, string> = {
   Income: "💰",
   "Food & Dining": "🍽️",
   Housing: "🏡",
@@ -414,6 +418,30 @@ const GROUP_EMOJI: Record<string, string> = {
   Transfers: "🔄",
 };
 
+/**
+ * One colour per category group, so Housing is the same blue in every chart and
+ * month. Groups past the eight palette colours get quieter tones of their own.
+ */
+const GROUP_SLOT: Record<string, number> = { Housing: 0, "Food & Dining": 1, "Health & Wellness": 2, "Travel & Lifestyle": 3, "Bills & Utilities": 4, Shopping: 5, "Auto & Transport": 6, Children: 7 };
+const GROUP_EXTRA: Record<string, [light: string, dark: string]> = { Business: ["#a8785a", "#cf9f80"], Financial: ["#7f88a3", "#a0a9c4"], "Gifts & Donations": ["#b3476b", "#dd7f9f"], Education: ["#4a6fa5", "#8db0e0"] };
+export function groupColor(group: string, t: Theme): string {
+  if (group === "Income") return t.in;
+  const slot = GROUP_SLOT[group];
+  return slot !== undefined ? t.palette[slot]! : (GROUP_EXTRA[group]?.[t.dark ? 1 : 0] ?? t.palette.at(-1)!);
+}
+/** A colour per slice: its group's colour, lighter for each further slice from the same group. Income has one group, so it uses the palette in order. */
+export function sliceColors(items: Slice[], t: Theme): string[] {
+  const seen = new Map<string, number>();
+  return items.map((s, i) => {
+    if (s.key === "Other") return t.palette.at(-1)!;
+    if (s.group === "Income") return [t.in, ...t.palette.filter((_, k) => k !== 2)][i % t.palette.length]!;
+    const g = s.group ?? "Other";
+    const n = seen.get(g) ?? 0;
+    seen.set(g, n + 1);
+    return mix(groupColor(g, t), t.surface, Math.min(n * 0.2, 0.6));
+  });
+}
+
 export interface Slice {
   key: string;
   label: ComponentChildren;
@@ -426,6 +454,8 @@ export interface Slice {
   count?: number;
   account?: string;
   merchant?: boolean;
+  /** Category group, which decides the colour. */
+  group?: string;
 }
 
 /** Turn an overview kind into slices by category, group or merchant. */
@@ -436,6 +466,7 @@ export function slices(kind: { categories: Array<{ account: string; cents: numbe
       text: m.name,
       emoji: m.category ? categoryMeta(m.category).emoji : "🏷️",
       merchant: true,
+      ...(m.category ? { group: categoryMeta(m.category).group } : {}),
       cents: m.cents,
       count: m.count,
       label: (
@@ -445,7 +476,7 @@ export function slices(kind: { categories: Array<{ account: string; cents: numbe
         </span>
       ),
     }));
-  const cats = kind.categories.map((c): Slice => ({ key: c.account, account: c.account, text: catLabel(c.account), emoji: categoryMeta(c.account).emoji, cents: c.cents, count: c.count, label: <CatName account={c.account} /> }));
+  const cats = kind.categories.map((c): Slice => ({ key: c.account, account: c.account, group: categoryMeta(c.account).group, text: catLabel(c.account), emoji: categoryMeta(c.account).emoji, cents: c.cents, count: c.count, label: <CatName account={c.account} /> }));
   if (by === "group") {
     const g = new Map<string, Slice[]>();
     for (const c of cats) {
@@ -457,6 +488,7 @@ export function slices(kind: { categories: Array<{ account: string; cents: numbe
       .sort((a, b) => b.cents - a.cents)
       .map(({ k, children, cents }) => ({
         key: k,
+        group: k,
         text: k,
         emoji: GROUP_EMOJI[k] ?? "🏷️",
         cents,
@@ -499,11 +531,19 @@ export function BarList({ items, tone, limit = 12, onPick }: { items: Slice[]; t
   );
 }
 
-/** Open Activity filtered to a category or merchant. */
-export function openSlice(s: Slice) {
-  if (s.account) go(`/transactions?account=${encodeURIComponent(s.account)}`);
-  else if (s.merchant) go(`/transactions?q=${encodeURIComponent(s.text)}`);
+export interface Period {
+  from: string;
+  to: string;
+  q?: Record<string, string | null | undefined>;
 }
+/** Open the drill-down drawer on a slice of a report's period. */
+export function openSlice(s: Slice, kind: Kind, p: Period) {
+  const accounts = s.account ? [s.account] : s.children?.flatMap((c) => (c.account ? [c.account] : []));
+  if (!s.merchant && !accounts?.length) return;
+  openDrill({ kind, title: s.text, emoji: s.emoji, from: p.from, to: p.to, ...(p.q ? { q: p.q } : {}), ...(s.merchant ? { merchant: s.text } : { accounts: accounts! }) });
+}
+/** All income or all spending in a period. */
+export const openTotal = (kind: Kind, p: Period) => openDrill({ kind, title: kind === "income" ? "Income" : "Spending", from: p.from, to: p.to, ...(p.q ? { q: p.q } : {}) });
 
 // ---- charts -----------------------------------------------------------------
 
@@ -514,7 +554,7 @@ export const axis = (t: Theme) => ({
 });
 export const valueAxis = (t: Theme) => ({
   type: "value" as const,
-  splitLine: { lineStyle: { color: t.line, type: "dashed" as const } },
+  splitLine: { lineStyle: { color: t.line } },
   axisLabel: { color: t.muted, fontSize: 11.5, formatter: (v: number) => compact(v) },
 });
 
@@ -526,8 +566,8 @@ export interface FlowPeriod {
   net_cents: number;
 }
 
-/** Income up, expenses down, net as a line; click a bar to select its period. */
-export function FlowBars({ periods, interval, selected, onSelect, height = "chart tall" }: { periods: FlowPeriod[]; interval: Interval; selected?: number | null; onSelect?: (i: number) => void; height?: string }) {
+/** Income up, expenses down, net as a line. Click a period to select it; `kind` says which side of zero was clicked. */
+export function FlowBars({ periods, interval, selected, onSelect, height = "chart tall" }: { periods: FlowPeriod[]; interval: Interval; selected?: number | null; onSelect?: (i: number, kind: Kind) => void; height?: string }) {
   const option = useCallback(
     (t: Theme) => {
       const fade = (i: number, c: string) => (selected === null || selected === undefined || selected === i ? c : `${c}55`);
@@ -575,106 +615,232 @@ export function FlowBars({ periods, interval, selected, onSelect, height = "char
     },
     [periods, interval, selected],
   );
-  return <Chart option={option} class={height} onClick={onSelect ? (p) => p.dataIndex !== undefined && onSelect(p.dataIndex) : undefined} />;
+  return <Chart option={option} class={height} label="Income and expenses per period" onBand={onSelect ? (i, y) => periods[i] && onSelect(i, y < 0 ? "expense" : "income") : undefined} />;
 }
 
-/** Sankey of income categories -> income -> expense categories (plus savings or deficit). */
-export function FlowSankey({ from, to }: { from: string | null; to: string | null }) {
-  const scope = useScope();
-  const { data, loading } = useApi(`/reports/cashflow${qs({ from: from ?? "1900-01-01", to: to ?? today(), depth: 3, ...scope.q })}`, [scope.key, from, to]);
+/**
+ * Money flow: income categories -> income (or each business) -> category groups
+ * -> categories. Hover traces a path; click any node or band to drill in.
+ */
+export function MoneyFlow({ data, split = false, detail = true, p, height = "chart xtall" }: { data: any; split?: boolean; detail?: boolean; p: Period; height?: string }) {
+  const { entities } = useApp();
+  const nodes: Array<{ id: string; label: string; cents: number; color: (t: Theme) => string; open?: (() => void) | undefined }> = [];
+  const links = new Map<string, { source: string; target: string; value: number; open?: (() => void) | undefined }>();
+  const link = (source: string, target: string, value: number, open?: (() => void) | undefined) => {
+    if (value <= 0) return;
+    const k = `${source}>${target}`;
+    const l = links.get(k);
+    links.set(k, { source, target, value: (l?.value ?? 0) + value, open });
+  };
+  const forEntity = (e: string | null): Period => (split && e ? { ...p, q: { ...p.q, entity: e } } : p);
+  /** Money without a business can't be drilled into separately once the chart is split. */
+  const can = (e: string | null, open: () => void) => (split && !e ? undefined : open);
+  type Row = { entity: string | null; account: string; cents: number };
+  const flat = (kind: any): Row[] => (split ? kind.by_entity : kind.categories.map((c: any) => ({ entity: null, account: c.account, cents: c.cents }))).filter((r: Row) => r.cents > 0);
+  const inc = flat(data.income);
+  const exp = flat(data.expenses);
+  const totalIn = inc.reduce((s, r) => s + r.cents, 0);
+  const totalOut = exp.reduce((s, r) => s + r.cents, 0);
+  const total = Math.max(totalIn, totalOut, 1);
+  const hub = (e: string | null) => (split ? `e:${e ?? ""}` : "hub");
+  const cat = (account: string): Slice => ({ key: account, account, text: catLabel(account), emoji: catEmoji(account), cents: 0, label: "" });
+
+  for (const r of inc) {
+    const id = `i:${split ? r.entity : ""}:${r.account}`;
+    const open = can(r.entity, () => openSlice(cat(r.account), "income", forEntity(r.entity)));
+    nodes.push({ id, label: `${catEmoji(r.account)} ${catLabel(r.account)}`, cents: r.cents, color: (t) => t.in, open });
+    link(id, hub(r.entity), r.cents, open);
+  }
+  const hubs = [...new Set([...inc, ...exp].map((r) => r.entity))];
+  for (const e of hubs) {
+    const ent = entities.find((x) => x.slug === e);
+    const i = inc.filter((r) => r.entity === e).reduce((s, r) => s + r.cents, 0);
+    const o = exp.filter((r) => r.entity === e).reduce((s, r) => s + r.cents, 0);
+    nodes.push({ id: hub(e), label: split ? (ent?.name ?? "No business") : "Income", cents: Math.max(i, o), color: (t) => (split && ent ? businessStyle(ent.slug, ent.color).color! : t.accent), open: can(e, () => openTotal(i >= o ? "income" : "expense", forEntity(e))) });
+    if (i > o) link(hub(e), "saved", i - o);
+    if (o > i) link("short", hub(e), o - i);
+  }
+  const saved = [...links.values()].filter((l) => l.target === "saved").reduce((s, l) => s + l.value, 0);
+  const short = [...links.values()].filter((l) => l.source === "short").reduce((s, l) => s + l.value, 0);
+  if (saved) nodes.push({ id: "saved", label: "🌱 Saved", cents: saved, color: (t) => t.in });
+  if (short) nodes.push({ id: "short", label: "From savings", cents: short, color: (t) => t.muted });
+
+  const groups = new Map<string, Map<string, number>>();
+  for (const r of exp) {
+    const g = categoryMeta(r.account).group;
+    const m = groups.get(g) ?? new Map<string, number>();
+    m.set(r.account, (m.get(r.account) ?? 0) + r.cents);
+    groups.set(g, m);
+  }
+  const sum = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+  for (const [g, m] of [...groups].sort((a, b) => sum(b[1]) - sum(a[1]))) {
+    const slice = (accounts: string[]): Slice => ({ key: g, text: g, emoji: GROUP_EMOJI[g] ?? "🏷️", cents: 0, label: "", children: accounts.map(cat) });
+    const accounts = [...m.keys()];
+    nodes.push({ id: `g:${g}`, label: `${GROUP_EMOJI[g] ?? "🏷️"} ${g}`, cents: sum(m), color: (t) => groupColor(g, t), open: () => openSlice(slice(accounts), "expense", p) });
+    for (const e of hubs) {
+      const own = exp.filter((r) => r.entity === e && m.has(r.account));
+      link(hub(e), `g:${g}`, own.reduce((s, r) => s + r.cents, 0), can(e, () => openSlice(slice(own.map((r) => r.account)), "expense", forEntity(e))));
+    }
+    if (!detail || (m.size === 1 && accounts[0] && catLabel(accounts[0]) === g)) continue;
+    // Slivers too thin to label are folded together within their group.
+    const ranked = [...m].sort((a, b) => b[1] - a[1]);
+    const big = ranked.filter(([, c], i) => c / total > 0.012 || i === 0);
+    const rest = ranked.slice(big.length);
+    for (const [a, c] of big) {
+      const open = () => openSlice(cat(a), "expense", p);
+      nodes.push({ id: `c:${a}`, label: `${catEmoji(a)} ${catLabel(a)}`, cents: c, color: (t) => mix(groupColor(g, t), t.surface, 0.15), open });
+      link(`g:${g}`, `c:${a}`, c, open);
+    }
+    if (rest.length) {
+      const c = rest.reduce((s, [, v]) => s + v, 0);
+      const open = () => openSlice({ ...slice(rest.map(([a]) => a)), text: `Smaller ${g}` }, "expense", p);
+      nodes.push({ id: `r:${g}`, label: rest.length === 1 ? `${catEmoji(rest[0]![0])} ${catLabel(rest[0]![0])}` : `${rest.length} smaller`, cents: c, color: (t) => mix(groupColor(g, t), t.surface, 0.45), open });
+      link(`g:${g}`, `r:${g}`, c, open);
+    }
+  }
+  const byId = new Map(nodes.map((n) => [n.id, n]));
   const option = useCallback(
-    (t: Theme) => {
-      const color = (kind: string, i: number) => (kind === "income" ? t.in : kind === "hub" ? t.accent : kind === "savings" ? t.accent : kind === "deficit" ? t.out : t.palette[(i % (t.palette.length - 1)) + 1]);
-      return {
-        tooltip: { trigger: "item", valueFormatter: (v: number) => money(v) },
-        series: [
-          {
-            type: "sankey",
-            left: 4,
-            right: 150,
-            top: 10,
-            bottom: 10,
-            nodeWidth: 12,
-            nodeGap: 9,
-            draggable: false,
-            emphasis: { focus: "adjacency" },
-            lineStyle: { color: "gradient", curveness: 0.5, opacity: t.dark ? 0.35 : 0.28 },
-            label: { color: t.ink, fontSize: 12, formatter: (p: any) => `${p.data.label}  ${compact(p.value)}` },
-            data: (data?.nodes ?? []).map((n: any, i: number) => ({ name: n.id, label: n.kind === "income" || n.kind === "expense" ? `${categoryMeta(n.id).emoji} ${n.label.split(" / ").pop()}` : n.label, itemStyle: { color: color(n.kind, i), borderWidth: 0 } })),
-            links: (data?.links ?? []).map((l: any) => ({ source: l.source, target: l.target, value: l.value_cents })),
-          },
-        ],
-      };
-    },
-    [data],
+    (t: Theme) => ({
+      tooltip: {
+        trigger: "item",
+        formatter: (x: any) => {
+          const name = x.dataType === "edge" ? `${byId.get(x.data.source)?.label} → ${byId.get(x.data.target)?.label}` : (byId.get(x.name)?.label ?? "");
+          return `<b>${money(x.value)}</b> <span style="opacity:.7">${((x.value / total) * 100).toFixed(1)}%</span><br>${esc(name)}`;
+        },
+      },
+      series: [
+        {
+          type: "sankey",
+          left: 2,
+          // Room for the last column's labels outside the chart, clear of the ribbons.
+          right: detail ? 232 : 146,
+          top: 8,
+          bottom: 8,
+          nodeWidth: 12,
+          nodeGap: detail ? 12 : 14,
+          draggable: false,
+          layoutIterations: 32,
+          emphasis: { focus: "trajectory" },
+          blur: { itemStyle: { opacity: 0.18 }, lineStyle: { opacity: 0.05 }, label: { opacity: 0.25 } },
+          lineStyle: { color: "gradient", curveness: 0.5, opacity: t.dark ? 0.35 : 0.28 },
+          label: { color: t.ink, fontSize: 12, rich: { v: { color: t.muted, fontSize: 11.5 } } },
+          data: nodes.map((n) => ({ name: n.id, itemStyle: { color: n.color(t), borderWidth: 0, borderRadius: 3 }, label: { show: detail || n.id !== "hub" && !(n.id.startsWith("i:") && n.cents / total < 0.06), position: "right", formatter: `${n.label.replace(/[{}|]/g, "")}  {v|${compact(n.cents)}}` } })),
+          links: [...links.values()].map(({ open: _o, ...l }) => l),
+        },
+      ],
+    }),
+    [data, split, detail, entities],
   );
-  if (loading || !data) return <Loading h={380} />;
-  if (data.links.length === 0) return <div class="empty">No income or spending in this period</div>;
-  return <Chart option={option} class="chart xtall" />;
+  if (!links.size) return <div class="empty">No income or spending in this period</div>;
+  return <Chart option={option} class={height} label="Money flow from income to spending categories" onClick={(x) => (x.dataType === "edge" ? links.get(`${x.data.source}>${x.data.target}`)?.open?.() : byId.get(x.name)?.open?.())} />;
+}
+
+/** True when the viewport is phone-sized (tracks rotation and resizing). */
+export function usePhone(): boolean {
+  const mq = matchMedia("(max-width: 699.98px)");
+  const [phone, set] = useState(mq.matches);
+  useEffect(() => {
+    const on = () => set(mq.matches);
+    mq.addEventListener("change", on);
+    return () => mq.removeEventListener("change", on);
+  }, []);
+  return phone;
+}
+
+/** The money-flow chart for a report's period, fetched with the report's filters. */
+export function FlowSankey({ from, to, split = false }: { from: string | null; to: string | null; split?: boolean }) {
+  const scope = useScope();
+  const phone = usePhone();
+  const { data } = useApi(`/reports/overview${qs({ from, to, ...scope.q })}`, [scope.key, from, to]);
+  if (!data) return <Loading h={460} />;
+  return <MoneyFlow data={data} split={split} detail={!phone} p={{ from: data.from, to: data.to, q: scope.q }} height={split || !phone ? "chart xxtall" : "chart xtall"} />;
 }
 
 const share = (cents: number, total: number) => (total ? ((cents / total) * 100).toFixed(1) : "0.0");
 const tipRow = (color: string, name: string, cents: number, total: number) =>
-  `<div style="display:flex;gap:8px;align-items:flex-start"><span style="width:9px;height:9px;border-radius:5px;background:${color};margin-top:5px"></span><div><div style="font-weight:650">${name}</div><div>${money(cents)} (${share(cents, total)}%)</div></div></div>`;
+  `<div style="display:flex;gap:8px;align-items:flex-start"><span style="width:9px;height:9px;border-radius:5px;background:${color};margin-top:5px"></span><div><div style="font-weight:650">${esc(name)}</div><div>${money(cents)} (${share(cents, total)}%)</div></div></div>`;
 
-/** Donut with a Monarch-style legend grid beside it. */
-export function Donut({ items, total, label }: { items: Slice[]; total: number; label: string }) {
+/** Donut with a Monarch-style legend grid beside it. Slices and legend entries highlight each other and drill in. */
+export function Donut({ items, total, label, onPick }: { items: Slice[]; total: number; label: string; onPick?: (s: Slice) => void }) {
   const theme = useTheme();
+  const [all, setAll] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
+  const [lit, setLit] = useState<number | null>(null);
   const top = items.slice(0, 11);
-  const rest = items.slice(11).reduce((s, i) => s + i.cents, 0);
-  const data: Slice[] = rest > 0 ? [...top, { key: "Other", text: "Other", emoji: "…", cents: rest, label: "Other" }] : top;
-  const color = (t: Theme | null, i: number) => (data[i]?.key === "Other" ? "var(--muted)" : t ? t.palette[i % t.palette.length]! : "var(--muted)");
+  const tail = items.slice(11);
+  const rest = tail.reduce((s, i) => s + i.cents, 0);
+  const data: Slice[] = rest > 0 ? [...top, { key: "Other", text: "Everything else", emoji: "…", cents: rest, label: "Everything else", ...(tail[0]?.merchant ? {} : { children: tail.flatMap((x) => x.children ?? [x]) }) }] : top;
+  const colors = theme ? sliceColors(data, theme) : [];
+  const allColors = theme ? sliceColors(items, theme) : [];
   const option = useCallback(
-    (t: Theme) => ({
-      tooltip: { trigger: "item", formatter: (p: any) => tipRow(p.color, p.name, p.value, total) },
-      series: [
-        {
-          type: "pie",
-          radius: ["68%", "92%"],
-          padAngle: 1,
-          itemStyle: { borderRadius: 4, borderColor: t.surface, borderWidth: 1 },
-          label: { show: false },
-          data: data.map((s, i) => ({ name: `${s.emoji} ${s.text}`, value: Math.max(0, s.cents), itemStyle: { color: s.key === "Other" ? t.muted : t.palette[i % t.palette.length] } })),
-        },
-      ],
-    }),
+    (t: Theme) => {
+      const cs = sliceColors(data, t);
+      return {
+        tooltip: { trigger: "item", formatter: (p: any) => tipRow(p.color, p.name, p.value, total) },
+        series: [
+          {
+            type: "pie",
+            radius: ["66%", "90%"],
+            padAngle: 1,
+            cursor: onPick ? "pointer" : "default",
+            itemStyle: { borderRadius: 4, borderColor: t.surface, borderWidth: 1 },
+            label: { show: false },
+            emphasis: { scaleSize: 7, focus: "self" },
+            blur: { itemStyle: { opacity: 0.35 } },
+            data: data.map((s, i) => ({ name: `${s.emoji} ${s.text}`, value: Math.max(0, s.cents), itemStyle: { color: cs[i] } })),
+          },
+        ],
+      };
+    },
     [items, total],
   );
   if (items.length === 0) return <div class="empty">Nothing in this period</div>;
+  const focus = hover === null ? null : data[hover];
+  const legend = all ? items : data;
   return (
     <div class="donut-wrap">
       <div class="donut">
-        <Chart option={option} class="chart donut-chart" />
+        <Chart option={option} class="chart donut-chart" label={`${label} by category`} highlight={lit} onHover={setHover} onClick={onPick ? (p) => data[p.dataIndex] && onPick(data[p.dataIndex]!) : undefined} />
         <div class="donut-center">
-          <div class="num donut-total">{money(total)}</div>
-          <div class="muted small">{label}</div>
+          <div class="donut-total">{money(focus ? focus.cents : total)}</div>
+          <div class="muted small">{focus ? `${focus.text} · ${share(focus.cents, total)}%` : label}</div>
         </div>
       </div>
-      <div class="legend-grid">
-        {data.map((s, i) => (
-          <div class="legend-item">
-            <span class="legend-dot" style={{ background: color(theme, i) }} />
-            <div>
-              <div class="legend-name">{s.label}</div>
-              <div class="num legend-amt">
-                {money(s.cents)} <span class="muted">({share(s.cents, total)}%)</span>
-              </div>
-            </div>
-          </div>
-        ))}
+      <div class="legend-side">
+        <div class="legend-grid">
+          {legend.map((s, i) => (
+            <button class={`legend-item${hover === i && !all ? " on" : ""}`} disabled={!onPick} onClick={() => onPick?.(s)} onMouseEnter={() => !all && setLit(i)} onMouseLeave={() => setLit(null)} onFocus={() => !all && setLit(i)} onBlur={() => setLit(null)}>
+              <span class="legend-dot" style={{ background: (all ? allColors : colors)[i] }} />
+              <span class="legend-text">
+                <span class="legend-name">{s.label}</span>
+                <span class="num legend-amt">
+                  {money(s.cents)} <span class="muted">({share(s.cents, total)}%)</span>
+                </span>
+              </span>
+            </button>
+          ))}
+        </div>
+        {tail.length > 0 && (
+          <button class="linkbtn" onClick={() => setAll(!all)}>
+            {all ? "Show fewer" : `Show all ${items.length}`}
+          </button>
+        )}
       </div>
     </div>
   );
 }
 
 /** Proportional rectangles; by group, each group holds its categories. */
-export function Treemap({ items, total }: { items: Slice[]; total: number }) {
+export function Treemap({ items, total, onPick }: { items: Slice[]; total: number; onPick?: (s: Slice) => void }) {
+  const byKey = new Map<string, Slice>(items.flatMap((s) => [[s.key, s] as const, ...(s.children ?? []).map((c) => [c.key, c] as const)]));
   const option = useCallback(
     (t: Theme) => {
+      const colors = sliceColors(items, t);
       const node = (s: Slice, i: number, depth = 0): any => ({
+        id: s.key,
         name: `${s.emoji} ${s.text}`,
         value: Math.max(0, s.cents),
-        ...(depth === 0 ? { itemStyle: { color: s.key === "Other" ? t.muted : t.palette[i % t.palette.length] } } : {}),
+        ...(depth === 0 ? { itemStyle: { color: colors[i] } } : {}),
         ...(s.children ? { children: s.children.map((c, k) => node(c, k, depth + 1)) } : {}),
       });
       return {
@@ -693,7 +859,7 @@ export function Treemap({ items, total }: { items: Slice[]; total: number }) {
             upperLabel: { show: items.some((s) => s.children), height: 24, color: "#fff", fontWeight: 650, formatter: (p: any) => `${p.name}  ${compact(p.value)}` },
             levels: [{ itemStyle: { gapWidth: 3 } }, { colorSaturation: [0.35, 0.6], itemStyle: { gapWidth: 1, borderColorSaturation: 0.6 } }],
             label: { color: "#fff", fontSize: 12.5, fontWeight: 600, overflow: "truncate", formatter: (p: any) => `${p.name}\n${money(p.value)} (${share(p.value, total)}%)`, lineHeight: 17 },
-            data: items.filter((s) => s.cents > 0).map((s, i) => node(s, i)),
+            data: items.map((s, i) => node(s, i)).filter((n) => n.value > 0),
           },
         ],
       };
@@ -701,7 +867,7 @@ export function Treemap({ items, total }: { items: Slice[]; total: number }) {
     [items, total],
   );
   if (items.length === 0) return <div class="empty">Nothing in this period</div>;
-  return <Chart option={option} class="chart xtall" />;
+  return <Chart option={option} class="chart xtall" label="Spending as proportional rectangles" onClick={onPick ? (p) => byKey.has(p.data?.id) && onPick(byKey.get(p.data.id)!) : undefined} />;
 }
 
 // ---- chart type & grouping menus -----------------------------------------------
@@ -870,27 +1036,28 @@ export function ByMenu({ value, onChange }: { value: By; onChange: (b: By) => vo
 }
 
 /** Stacked bars of the top categories per period. */
-export function StackBars({ periods, interval, stack, tone }: { periods: FlowPeriod[]; interval: Interval; stack: { keys: string[]; values: number[][] }; tone: "in" | "out" }) {
+export function StackBars({ periods, interval, stack, tone, onPick }: { periods: FlowPeriod[]; interval: Interval; stack: { keys: string[]; values: number[][] }; tone: "in" | "out"; onPick?: (account: string | null, period: FlowPeriod) => void }) {
   const option = useCallback(
     (t: Theme) => ({
       grid: { left: 4, right: 10, top: 40, bottom: 0, containLabel: true },
-      legend: { top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "circle", textStyle: { color: t.muted } },
+      legend: { type: "scroll", top: 0, left: 0, itemWidth: 10, itemHeight: 10, icon: "circle", textStyle: { color: t.muted } },
       tooltip: { trigger: "axis", axisPointer: { type: "shadow" }, valueFormatter: (v: number) => money(v) },
       xAxis: { type: "category", data: periods.map((p) => periodLabel(p.start, interval)), ...axis(t) },
       yAxis: valueAxis(t),
       series: stack.keys.map((k, i) => ({
-        name: k === "Other" ? "Other" : `${categoryMeta(k).emoji} ${k.split(":").pop()}`,
+        name: k === "Other" ? "Other" : `${categoryMeta(k).emoji} ${catLabel(k)}`,
+        cursor: onPick ? "pointer" : "default",
+        emphasis: { focus: "series" },
         type: "bar",
         stack: "s",
         barMaxWidth: 42,
         data: stack.values[i],
-        itemStyle: { borderRadius: i === stack.keys.length - 1 ? [5, 5, 0, 0] : 0, color: k === "Other" ? t.muted : undefined },
+        itemStyle: { borderRadius: i === stack.keys.length - 1 ? [5, 5, 0, 0] : 0, color: sliceColors(stack.keys.map((x) => ({ key: x, group: x === "Other" ? "Other" : categoryMeta(x).group, text: x, emoji: "", cents: 0, label: "" })), t)[i], borderColor: t.surface, borderWidth: 1 },
       })),
-      color: tone === "in" ? [t.in, ...t.palette.slice(1)] : t.palette,
     }),
-    [periods, stack],
+    [periods, stack, tone],
   );
-  return <Chart option={option} class="chart tall" />;
+  return <Chart option={option} class="chart tall" label="Top categories per period" onClick={onPick ? (p) => onPick(stack.keys[p.seriesIndex] === "Other" ? null : (stack.keys[p.seriesIndex] ?? null), periods[p.dataIndex]!) : undefined} />;
 }
 
 /** Tiny line for account rows. */

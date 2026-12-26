@@ -1,6 +1,6 @@
 import { useEffect, useState } from "preact/hooks";
 import { money, monthEnd, monthShift, thisMonth, useApi } from "../api";
-import { BarList, ByMenu, type By, FlowBars, FlowSankey, Kpis, openSlice, pct, periodLabel, qs, Seg, slices, useStored, ReportFilters, useScope } from "../components/report-kit";
+import { BarList, ByMenu, type By, FlowBars, FlowSankey, Kpis, openSlice, openTotal, type Period as Span, pct, periodLabel, qs, Seg, slices, useStored, ReportFilters, useScope } from "../components/report-kit";
 import { ErrorBox, Icon, Loading } from "../components/ui";
 
 type Iv = "month" | "quarter" | "year";
@@ -56,6 +56,7 @@ function Period({ start, end, label }: { start: string; end: string; label: stri
   const [view, setView] = useStored<"bars" | "sankey">("cashflow.view", "bars", ["bars", "sankey"]);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <Loading h={400} />;
+  const p: Span = { from: start, to: end, q: scope.q };
   return (
     <>
       <div class="spread wrap">
@@ -64,8 +65,8 @@ function Period({ start, end, label }: { start: string; end: string; label: stri
       </div>
       <Kpis
         items={[
-          { label: "Income", value: money(data.income.total_cents), tone: "in" },
-          { label: "Expenses", value: money(data.expenses.total_cents), tone: "neg" },
+          { label: "Income", value: money(data.income.total_cents), tone: "in", onClick: () => openTotal("income", p) },
+          { label: "Expenses", value: money(data.expenses.total_cents), tone: "neg", onClick: () => openTotal("expense", p) },
           { label: "Total savings", value: money(data.net_cents), tone: data.net_cents < 0 ? "neg" : "" },
           { label: "Savings rate", value: pct(data.savings_rate, 0) },
         ]}
@@ -81,14 +82,14 @@ function Period({ start, end, label }: { start: string; end: string; label: stri
           <h2>Income</h2>
           <ByMenu value={byIn} onChange={setByIn} />
         </div>
-        <BarList items={slices(data.income, byIn)} tone="in" onPick={openSlice} />
+        <BarList items={slices(data.income, byIn)} tone="in" onPick={(s) => openSlice(s, "income", p)} />
       </div>
       <div class="card">
         <div class="card-head">
           <h2>Expenses</h2>
           <ByMenu value={byOut} onChange={setByOut} />
         </div>
-        <BarList items={slices(data.expenses, byOut)} tone="out" onPick={openSlice} limit={15} />
+        <BarList items={slices(data.expenses, byOut)} tone="out" onPick={(s) => openSlice(s, "expense", p)} limit={15} />
       </div>
         </>
       )}

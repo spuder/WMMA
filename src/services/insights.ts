@@ -24,7 +24,7 @@ export type Interval = "day" | "week" | "month" | "quarter" | "year";
 export const INTERVALS: readonly Interval[] = ["day", "week", "month", "quarter", "year"];
 const MAX_PERIODS = 800;
 
-const isoToday = () => new Date().toISOString().slice(0, 10);
+export const isoToday = () => new Date().toISOString().slice(0, 10);
 const toDate = (d: string) => new Date(`${d}T00:00:00Z`);
 const fmt = (d: Date) => d.toISOString().slice(0, 10);
 export function addDays(d: string, n: number): string {
@@ -41,7 +41,7 @@ export function addMonths(d: string, n: number): string {
   x.setUTCDate(Math.min(day, last));
   return fmt(x);
 }
-const daysBetween = (a: string, b: string) => Math.round((toDate(b).getTime() - toDate(a).getTime()) / 86_400_000);
+export const daysBetween = (a: string, b: string) => Math.round((toDate(b).getTime() - toDate(a).getTime()) / 86_400_000);
 
 /** First day of the period containing `d`. */
 export function periodStart(d: string, interval: Interval): string {
@@ -136,12 +136,12 @@ export function scopeFilter(ctx: ServiceContext | null, q: Scope): (entity: stri
   return (e) => (only.size === 0 ? e === null || !ex.has(e) : e !== null && only.has(e) && !ex.has(e));
 }
 
-interface Line {
+export interface Line {
   account: string;
   cents: number;
   entity: string | null;
 }
-interface Txn {
+export interface Txn {
   id: string | null;
   date: string;
   payee: string;
@@ -149,7 +149,7 @@ interface Txn {
   lines: Line[];
 }
 
-function txns(raw: HledgerTransaction[]): Txn[] {
+export function txns(raw: HledgerTransaction[]): Txn[] {
   return raw
     .map((t) => {
       const tags = new Map(t.ttags);
@@ -167,11 +167,11 @@ function txns(raw: HledgerTransaction[]): Txn[] {
     .sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
 }
 
-const isIncome = (a: string) => a.startsWith("Income:");
-const isExpense = (a: string) => a.startsWith("Expenses:");
+export const isIncome = (a: string) => a.startsWith("Income:");
+export const isExpense = (a: string) => a.startsWith("Expenses:");
 
 /** Resolve an optional [from, to] to the data's bounds (all time) and today. */
-function range(all: Txn[], q: { from?: string | null; to?: string | null }, today: string) {
+export function range(all: Txn[], q: { from?: string | null; to?: string | null }, today: string) {
   const firstData = all.find((t) => t.lines.some((l) => isIncome(l.account) || isExpense(l.account)))?.date ?? today;
   const from = q.from || firstData;
   const to = q.to || (today > (all.at(-1)?.date ?? today) ? today : all.at(-1)!.date);
@@ -183,7 +183,7 @@ function range(all: Txn[], q: { from?: string | null; to?: string | null }, toda
 
 // ---- overview --------------------------------------------------------------
 
-interface KindStats {
+export interface KindStats {
   total_cents: number;
   count: number;
   largest_cents: number;
@@ -192,10 +192,12 @@ interface KindStats {
   last_date: string | null;
   categories: Array<{ account: string; cents: number; count: number }>;
   merchants: Array<{ name: string; cents: number; count: number; category: string | null }>;
+  /** Each category's amount per business, for splitting the money-flow chart. */
+  by_entity: Array<{ entity: string | null; account: string; cents: number }>;
 }
 
 /** Income and spending for [from, to] (all time when omitted): totals, categories, merchants and stats. */
-export async function overview(ctx: ServiceContext, q: Scope & { from?: string | null; to?: string | null; today?: string }) {
+export async function overview(ctx: ServiceContext, q: Scope & { from?: string | null; to?: string | null; today?: string; merchantLimit?: number }) {
   const keep = scopeFilter(ctx, q);
   const keepCat = categoryFilter(q);
   const all = txns(await ctx.hledger.transactions());
@@ -204,6 +206,7 @@ export async function overview(ctx: ServiceContext, q: Scope & { from?: string |
   const build = (pick: (a: string) => boolean, sign: 1 | -1): KindStats => {
     const cats = new Map<string, { cents: number; count: number }>();
     const merch = new Map<string, { name: string; cents: number; count: number; cats: Map<string, number> }>();
+    const split = new Map<string, { entity: string | null; account: string; cents: number }>();
     let total = 0;
     let count = 0;
     let largest = 0;
@@ -224,6 +227,10 @@ export async function overview(ctx: ServiceContext, q: Scope & { from?: string |
         c.cents += sign * l.cents;
         c.count++;
         cats.set(l.account, c);
+        const sk = `${l.entity ?? ""}|${l.account}`;
+        const e = split.get(sk) ?? { entity: l.entity, account: l.account, cents: 0 };
+        e.cents += sign * l.cents;
+        split.set(sk, e);
       }
       const key = t.payee.toLowerCase();
       const m = merch.get(key) ?? { name: t.payee, cents: 0, count: 0, cats: new Map<string, number>() };
@@ -243,8 +250,9 @@ export async function overview(ctx: ServiceContext, q: Scope & { from?: string |
       merchants: [...merch.values()]
         .filter((m) => m.cents !== 0)
         .sort((a, b) => b.cents - a.cents || a.name.localeCompare(b.name))
-        .slice(0, 200)
+        .slice(0, q.merchantLimit ?? 200)
         .map((m) => ({ name: m.name, cents: m.cents, count: m.count, category: [...m.cats].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null })),
+      by_entity: [...split.values()].filter((e) => e.cents !== 0).sort((a, b) => b.cents - a.cents),
     };
   };
   const income = build(isIncome, -1);
@@ -299,7 +307,7 @@ export async function series(
   }
   let stack: { keys: string[]; values: number[][] } | null = null;
   if (q.stack) {
-    const top = Math.max(1, Math.min(q.top ?? 8, 20));
+    const top = Math.max(1, Math.min(q.top ?? 8, 100));
     const ranked = [...stackSums].sort((a, b) => b[1].reduce((x, y) => x + y, 0) - a[1].reduce((x, y) => x + y, 0));
     const keys = ranked.slice(0, top).map(([k]) => k);
     const values = ranked.slice(0, top).map(([, v]) => v);
@@ -445,7 +453,7 @@ export interface RecurringItem {
 /** Group key for a payee (see recurringPayeeKey). */
 export const payeeKey = recurringPayeeKey;
 
-const median = (xs: number[]) => {
+export const median = (xs: number[]) => {
   const s = [...xs].sort((a, b) => a - b);
   const m = s.length >> 1;
   return s.length % 2 ? s[m]! : (s[m - 1]! + s[m]!) / 2;

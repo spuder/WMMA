@@ -2,6 +2,7 @@ import { render } from "preact";
 import { useEffect, useState } from "preact/hooks";
 import { api, store, useApi } from "./api";
 import { App, type Entity, useRoute } from "./app";
+import { DrillHost } from "./components/drill";
 import { Icon, Toaster } from "./components/ui";
 import { Accounts } from "./pages/Accounts";
 import { Budget } from "./pages/Budget";
@@ -91,7 +92,7 @@ function Shell() {
   const page = (() => {
     switch (path) {
       case "/":
-        return <Dashboard />;
+        return <Dashboard query={query} />;
       case "/transactions":
         return <Transactions query={query} />;
       case "/review":
@@ -169,6 +170,7 @@ function Shell() {
             </a>
           ))}
         </nav>
+        <DrillHost />
         <Toaster />
       </div>
     </App.Provider>

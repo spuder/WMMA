@@ -32,6 +32,7 @@ import { getSettings, putSettings } from "./services/settings";
 import { logoCoverage, logoImage, payeeLogosWithStatus, prefetchLogos, retryLogo, setPayeeLogo } from "./services/logos";
 import { buildCommit } from "./build-info";
 import { applyToSimilar, deleteRule, similarTransactions } from "./services/similar";
+import { compare, dashboard, explore } from "./services/explore";
 import { getTransaction, listMappings, patchTransaction, searchTransactions, splitTransaction, updateMapping } from "./services/transactions";
 import { ACCOUNT_KINDS as KINDS, ENTITY_TYPES, type EntityType } from "./db";
 
@@ -68,6 +69,9 @@ const excludeCategoriesParam = (q: URLSearchParams): string[] | null => {
   const v = q.get("exclude_categories");
   return v ? v.split(",").map((s) => s.trim()).filter(Boolean) : null;
 };
+
+/** The business and category filters every report takes. */
+const scopeParams = (q: URLSearchParams) => ({ entity: q.get("entity"), entities: entitiesParam(q), exclude: excludeParam(q), excludeCategories: excludeCategoriesParam(q) });
 
 function bad(msg: string): never {
   throw new ServiceError(msg, 400);
@@ -529,6 +533,29 @@ Object.assign(routes, {
     return Response.json(
       await series(ctx, { entity: q.get("entity"), entities: entitiesParam(q), exclude: excludeParam(q), excludeCategories: excludeCategoriesParam(q), from: q.get("from"), to: q.get("to"), interval: q.get("interval"), stack: stack as "income" | "expense" | null, ...(top !== undefined ? { top } : {}) }),
     );
+  },
+  "GET /api/v1/reports/explore": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    const limit = intParam(q, "limit");
+    return Response.json(
+      await explore(ctx, {
+        ...scopeParams(q),
+        kind: (q.get("kind") ?? "expense") as "expense" | "income",
+        from: q.get("from"),
+        to: q.get("to"),
+        accounts: q.get("accounts")?.split(",").filter(Boolean) ?? null,
+        merchant: q.get("merchant"),
+        ...(limit !== undefined ? { limit } : {}),
+      }),
+    );
+  },
+  "GET /api/v1/reports/compare": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await compare(ctx, { ...scopeParams(q), from: str(q.get("from"), "from"), to: str(q.get("to"), "to"), vs: (q.get("vs") ?? "previous") as "previous" | "year" }));
+  },
+  "GET /api/v1/reports/dashboard": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await dashboard(ctx, { ...scopeParams(q), month: q.get("month") }));
   },
   "GET /api/v1/reports/balances": async (req, _id, ctx) => {
     const q = new URL(req.url, "http://localhost").searchParams;
