@@ -525,7 +525,7 @@ export interface ReviewItem {
   chosen: string | null;
 }
 
-function toItem(r: Record<string, unknown>): ReviewItem {
+function toItem({ undo: _undo, ...r }: Record<string, unknown>): ReviewItem {
   return { ...(r as unknown as ReviewItem), jev_choices: JSON.parse(String(r["jev_choices"])), amount: M.format(M.cents(Number(r["amount_cents"]))) };
 }
 
@@ -539,6 +539,25 @@ export interface ReviewResult {
   ruleCreated: Rule | null;
   autoResolved: string[];
 }
+
+/** A transaction's state before a swipe (or the rule it created) categorized it. */
+interface UndoTxn {
+  wmmaId: string;
+  from: string;
+  catBy: string | null;
+  reason: string | null;
+}
+/** Stored in review_queue.undo for each swipe. */
+interface UndoRecord extends UndoTxn {
+  payeeKey: string;
+  rule: string | null;
+  auto: UndoTxn[];
+}
+
+const catBy = (txns: HledgerTransaction[], wmmaId: string): string | null => {
+  const t = txns.find((x) => x.ttags.some(([k, v]) => k === "wmma_id" && v === wmmaId));
+  return new Map(t?.ttags ?? []).get("cat_by") ?? null;
+};
 
 /** Accept Jev's pick or change it (a "swipe"). */
 export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: string, account: string): Promise<ReviewResult> {
@@ -554,9 +573,12 @@ export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: 
 
   await apply(ctx, u, account, { cat_by: "swipe" });
   const status = item.jev_choices[0]?.account === account ? "accepted" : "changed";
-  ctx.db.query("UPDATE review_queue SET status = ?, chosen = ?, resolved_at = ? WHERE wmma_id = ?").run(status, account, nowIso(), wmmaId);
-
   const key = payeeKey(u.payee);
+  const undo: UndoRecord = { wmmaId, from: u.uncategorized, catBy: catBy(txns, wmmaId), reason: item.reason, payeeKey: key, rule: null, auto: [] };
+  const saveUndo = () => ctx.db.query("UPDATE review_queue SET undo = ? WHERE wmma_id = ?").run(JSON.stringify(undo), wmmaId);
+  ctx.db.query("UPDATE review_queue SET status = ?, chosen = ?, resolved_at = ? WHERE wmma_id = ?").run(status, account, nowIso(), wmmaId);
+  saveUndo();
+
   let ruleCreated: Rule | null = null;
   const autoResolved: string[] = [];
   if (key) {
@@ -567,15 +589,21 @@ export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: 
     const exists = listRules(ctx).some((r) => r.match.payeeKey === key);
     if (accepted_count >= SWIPES_FOR_RULE && !exists) {
       ruleCreated = await createRule(ctx, actor, { match: { payeeKey: key }, target: account, createdFrom: "swipe" });
+      undo.rule = ruleCreated.id;
+      saveUndo();
       // Apply the new rule to other pending items from the same payee.
-      const pending = findUncategorized(await ctx.hledger.transactions());
-      const queuedIds = new Set(listReview(ctx).map((r) => r.wmma_id));
+      const current = await ctx.hledger.transactions();
+      const pending = findUncategorized(current);
+      const queued = new Map(listReview(ctx).map((r) => [r.wmma_id, r]));
       for (const p of pending) {
-        if (!queuedIds.has(p.wmmaId) || payeeKey(p.payee) !== key) continue;
+        const q = queued.get(p.wmmaId);
+        if (!q || payeeKey(p.payee) !== key) continue;
         await apply(ctx, p, account, { cat_by: "rule" });
         ctx.db.query("UPDATE review_queue SET status = 'accepted', chosen = ?, reason = 'rule', resolved_at = ? WHERE wmma_id = ?").run(account, nowIso(), p.wmmaId);
         ctx.db.query("UPDATE rules SET hit_count = hit_count + 1 WHERE id = ?").run(ruleCreated.id);
         autoResolved.push(p.wmmaId);
+        undo.auto.push({ wmmaId: p.wmmaId, from: p.uncategorized, catBy: catBy(current, p.wmmaId), reason: q.reason });
+        saveUndo();
       }
     }
   }
@@ -589,4 +617,57 @@ export async function resolveReview(ctx: ServiceContext, actor: string, wmmaId: 
     after: { account, status, ruleCreated: ruleCreated?.id ?? null, autoResolved },
   });
   return { item: after, ruleCreated, autoResolved };
+}
+
+export interface UndoResult {
+  /** Back in the queue: the swiped transaction first, then any its new rule had sorted. */
+  items: ReviewItem[];
+  ruleRemoved: boolean;
+}
+
+/**
+ * Take back a swipe: the transaction becomes uncategorised and pending again, the swipe no longer
+ * counts toward a rule, and a rule it created is removed along with what that rule sorted at the time.
+ * Anything edited since is left alone.
+ */
+export async function undoReview(ctx: ServiceContext, actor: string, wmmaId: string): Promise<UndoResult> {
+  const row = ctx.db.query("SELECT status, chosen, undo FROM review_queue WHERE wmma_id = ?").get(wmmaId) as { status: string; chosen: string; undo: string | null } | null;
+  if (!row) throw new ServiceError("not found", 404);
+  if (row.status === "pending" || !row.undo) throw new ServiceError("nothing to undo", 409);
+  const undo = JSON.parse(row.undo) as UndoRecord;
+  const account = row.chosen;
+
+  const byId = new Map((await ctx.hledger.transactions()).map((t) => [new Map(t.ttags).get("wmma_id"), t]));
+  /** The transaction, if it is still exactly as the swipe (or its rule) left it. */
+  const untouched = (id: string, by: "swipe" | "rule") => {
+    const t = byId.get(id);
+    return t && t.tpostings.length === 2 && new Map(t.ttags).get("cat_by") === by && t.tpostings.some((p) => p.paccount === account) ? t : null;
+  };
+  if (!untouched(wmmaId, "swipe")) throw new ServiceError("this transaction was changed since, so it can't be undone", 409);
+
+  // A rule the user has since made their own (manual, or another category) stays, and so does what it sorted.
+  const rule = undo.rule ? listRules(ctx).find((r) => r.id === undo.rule && r.created_from === "swipe" && r.target_account === account) : undefined;
+  const restore = [undo, ...(rule ? undo.auto.filter((a) => untouched(a.wmmaId, "rule")) : [])];
+  if (rule) ctx.db.query("DELETE FROM rules WHERE id = ?").run(rule.id);
+  ctx.db.query("UPDATE swipe_counts SET accepted_count = max(accepted_count - 1, 0) WHERE payee_key = ? AND target_account = ?").run(undo.payeeKey, account);
+  for (const r of restore) {
+    const t = byId.get(r.wmmaId)!;
+    await ctx.store.updateTransaction(t.tsourcepos[0]?.sourceName ?? "", r.wmmaId, {
+      ...(r.catBy ? { setTags: { cat_by: r.catBy } } : { removeTags: ["cat_by"] }),
+      replaceAccount: { from: account, to: r.from },
+    });
+    ctx.db
+      .query("UPDATE review_queue SET status = 'pending', chosen = NULL, resolved_at = NULL, undo = NULL, reason = ?, entity = ? WHERE wmma_id = ?")
+      .run(r.reason, new Map(t.ttags).get("entity") ?? null, r.wmmaId);
+  }
+
+  const items = restore.map((r) => toItem(ctx.db.query("SELECT * FROM review_queue WHERE wmma_id = ?").get(r.wmmaId) as Record<string, unknown>));
+  await ctx.audit.append({
+    actor,
+    operation: "review.undo",
+    inputs: { wmmaId },
+    before: { account, status: row.status, rule: rule ?? null },
+    after: { account: undo.from, status: "pending", restored: restore.map((r) => r.wmmaId) },
+  });
+  return { items, ruleRemoved: Boolean(rule) };
 }

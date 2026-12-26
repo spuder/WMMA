@@ -102,7 +102,7 @@ only to migrate secrets from older deployments.
 Open `https://wmma.<your-tailnet>.ts.net` on your phone or computer (add it to your home screen for an app-like feel).
 
 - **Home**: net worth with trend, this month's income and spending, spending donut, income vs spending, recent activity
-- **Review**: the swipe game. Jev's top pick starts out selected; tap another suggestion to select it instead. Swipe right (or Accept) to apply the selected one, left to decide later, or tap Other for the full category list (keyboard: → / ← / ↓). The 3rd accept of a payee teaches a rule
+- **Review**: the swipe game. Jev's top pick starts out selected; tap another suggestion to select it instead. Swipe right (or Accept) to apply the selected one, left to decide later, or tap Other for the full category list (keyboard: → / ← / ↓). **Undo** (⌘Z / Ctrl+Z) steps back one card at a time, including any rule that swipe taught. The 3rd accept of a payee teaches a rule
 - **Activity**: search and filter transactions; tap one to change category, entity or memo, or split it
 - **Reports**: P&L, cash-flow Sankey, budget vs actual with rollover (tap a category to set its budget), net worth, spending, 12-month trend
 - **Accounts**, **Imports** (upload QFX / bank CSV / YNAB CSV / REI Hub, sync SimpleFIN or YNAB, resolve possible duplicates), **Settings** (Jev key, appearance)
@@ -188,7 +188,7 @@ Write tools: `categorize_transaction`, `set_entity`, `split_transaction`, `creat
 | --- | --- |
 | Entities & accounts | `GET/POST /entities`, `PATCH /entities/:slug`, `GET/POST /accounts`, `PATCH /accounts/:slug` |
 | Transactions | `GET /transactions?from&to&account&entity&category&text&limit&offset`, `PATCH /transactions/:id` (`category`, `entity`, `memo`), `POST /transactions/:id/split`, `POST /transfers`, `POST /valuations` |
-| Categorization | `GET /review`, `POST /review/:id`, `GET/POST /rules`, `GET/PUT /mappings` (`apply: true` regenerates), `POST /categorize` |
+| Categorization | `GET /review`, `POST /review/:id`, `POST /review/:id/undo`, `GET/POST /rules`, `GET/PUT /mappings` (`apply: true` regenerates), `POST /categorize` |
 | Imports | `POST /imports` (multipart: `ynab-csv`, `qfx`, `csv`, `reihub`), `POST /imports/ynab-api`, `POST /sync/simplefin`, `GET /import-runs`, `GET/PUT /csv-profiles[/:name]`, `GET /duplicates`, `POST /duplicates/:id` |
 | Recurring | `POST /recurring/assign` `{key, entity, future?}`: tag every transaction in a recurring series (key from `/reports/recurring`) with a business; by default also adds a rule so future charges get it |
 | Budgets | `GET/PUT /budgets` (Expenses categories, or planned income for Income categories) |

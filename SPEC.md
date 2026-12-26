@@ -160,6 +160,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | POST | `/transfers` | record a transfer (incl. between entities) |
 | GET | `/review` | review queue with Jev's top choices |
 | POST | `/review/:id` | accept or change (counts as a swipe) |
+| POST | `/review/:id/undo` | take back a swipe: pending again, no longer counted; a rule it created is removed with what that rule sorted |
 | POST | `/categorize` | run rules + Jev over uncategorized transactions not in the queue; `{retry: true}` also re-asks Jev about queued items with no suggestion (`includeLowConfidence`, `limit` optional) |
 | | | `{wmmaIds: [...]}` (≤ 50) runs just those transactions, re-asking Jev even where it was unsure, and returns per-transaction `outcomes` |
 | GET | `/categorize/uncategorized` | ids of uncategorized transactions, newest first (`?entity=` optional) |

@@ -25,6 +25,7 @@ const queue: Item[] = [
 ];
 
 const posts: Array<{ id: string; account: string }> = [];
+const undone: string[] = [];
 let refreshes = 0;
 
 const realFetch = globalThis.fetch;
@@ -47,6 +48,13 @@ beforeAll(() => {
         ruleCreated: learned ? { match: { payeeKey: "grocer" }, target_account: account } : null,
         autoResolved: learned ? ["W5"] : [],
       });
+    }
+    const u = /\/api\/v1\/review\/(\w+)\/undo$/.exec(url);
+    if (u && init?.method === "POST") {
+      undone.push(u[1]!);
+      const learned = u[1] === "W1"; // the 3rd grocery accept
+      expect(posts.pop()!.id).toBe(u[1]!);
+      return Response.json({ items: queue.filter((q) => q.wmma_id === u[1] || (learned && q.wmma_id === "W5")), ruleRemoved: learned });
     }
     return Response.json({ error: "unexpected " + url }, { status: 500 });
   }) as typeof fetch;
@@ -182,5 +190,41 @@ describe("swipe review on a phone", () => {
     await until(() => text().includes("Inbox zero!")); // milestone celebration
     expect(JSON.parse(localStorage.getItem("wmma.review.later")!)).toEqual([]);
     expect(refreshes).toBeGreaterThanOrEqual(4);
+
+    // 8. Undo from the "all caught up" screen: the last card comes back.
+    ($(".undo") as HTMLButtonElement).click();
+    await until(() => top().includes("CORNER CAFE"));
+    expect($(".quest-bar-label")!.textContent).toBe("5/6");
+    //    The one before taught a rule: it and what the rule sorted come back.
+    await until(() => !($(".round.undo") as HTMLButtonElement).disabled);
+    ($(".round.undo") as HTMLButtonElement).click();
+    await until(() => top().includes("$50.00"));
+    expect(undone).toEqual(["W0", "W1"]);
+    expect($(".quest-bar-label")!.textContent).toBe("3/6");
+    expect(JSON.parse(localStorage.getItem("wmma.review.later")!)).toEqual(["W5"]);
+
+    // 9. ⌘Z / Ctrl+Z keep stepping back, through to the card set aside first.
+    const press = (init: KeyboardEventInit, el: EventTarget = document.body) => el.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, ...init }));
+    const settle = () => new Promise((r) => setTimeout(r, 100));
+    await settle();
+    press({ key: "z", metaKey: true }, $(".review-note")!); // typing a note: leave the browser's own undo alone
+    press({ key: "c", metaKey: true }); // copy doesn't open the picker
+    await settle();
+    expect(undone.length).toBe(2);
+    expect($(".sheet")).toBeNull();
+    press({ key: "z", metaKey: true });
+    await until(() => top().includes("$60.00"));
+    await settle();
+    press({ key: "z", ctrlKey: true });
+    await until(() => top().includes("MYSTERY CO"));
+    await settle();
+    press({ key: "z", metaKey: true });
+    await until(() => top().includes("GROCER #14"));
+    await settle();
+    press({ key: "z", metaKey: true });
+    await until(() => top().includes("GROCER #15"));
+    expect(undone).toEqual(["W0", "W1", "W2", "W3", "W4"]); // "later" never reached the server
+    expect($(".quest-bar-label")!.textContent).toBe("0/6");
+    expect(($(".round.undo") as HTMLButtonElement).disabled).toBe(true);
   });
 });

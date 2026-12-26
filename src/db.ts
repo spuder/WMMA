@@ -151,6 +151,8 @@ const MIGRATIONS: string[] = [
      -- Changes whenever the image bytes do; the browser URL carries it to bust caches.
      version      TEXT
    );`,
+  // What a swipe changed (JSON), so POST /review/:id/undo can put it back.
+  `ALTER TABLE review_queue ADD COLUMN undo TEXT;`,
 ];
 
 export function openDb(path: string): Database {
