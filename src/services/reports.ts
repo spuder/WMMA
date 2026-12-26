@@ -188,6 +188,55 @@ export async function budgetReport(ctx: ServiceContext, q: { entity: string; mon
   };
 }
 
+/**
+ * Planned vs spent for the `count` months ending at `month`, per expense category and in total.
+ * Each month stands alone (no rollover); totals cover only categories with a limit that month.
+ */
+export async function budgetHistory(ctx: ServiceContext, q: { entity: string; month: string; count?: number | undefined }) {
+  try {
+    validateMonth(q.month);
+  } catch {
+    throw new ServiceError("month must be YYYY-MM");
+  }
+  const count = q.count ?? 6;
+  if (!Number.isInteger(count) || count < 1 || count > 24) throw new ServiceError("count must be 1 to 24");
+  if (!getEntity(ctx, q.entity)) throw new ServiceError(`unknown entity ${JSON.stringify(q.entity)}`, 404);
+  const back = (n: number) => new Date(Date.UTC(Number(q.month.slice(0, 4)), Number(q.month.slice(5)) - 1 - n, 1)).toISOString().slice(0, 7);
+  const months = monthsBetween(back(count - 1), q.month);
+  const changes = (await ctx.store.readBudgets()).filter((c) => c.entity === q.entity && c.account.startsWith("Expenses:"));
+
+  const averaged = monthsBetween(back(3), back(1));
+  let first: string | null = null;
+  const spend = new Map<string, Money>(); // key: account|YYYY-MM
+  const accounts = new Set(changes.map((c) => c.account));
+  for (const p of flatPostings(await ctx.hledger.transactions())) {
+    if (p.entity !== q.entity || !p.account.startsWith("Expenses:")) continue;
+    const m = p.date.slice(0, 7);
+    if (first === null || m < first) first = m;
+    if (m > q.month || (m < months[0]! && m < averaged[0]!)) continue;
+    accounts.add(p.account);
+    const k = `${p.account}|${m}`;
+    spend.set(k, M.add(spend.get(k) ?? M.ZERO, p.amount));
+  }
+  const spent = (a: string, m: string) => M.toCents(spend.get(`${a}|${m}`) ?? M.ZERO);
+  // Months before the records start would drag the average down.
+  const full = averaged.filter((m) => first !== null && m >= first);
+  const categories = [...accounts].sort().map((account) => ({
+    account,
+    /** Mean of up to three full months before `month`; null when there are none. */
+    average_cents: full.length ? Math.round(full.reduce((s, m) => s + spent(account, m), 0) / full.length) : null,
+    months: months.map((month) => ({ month, budgeted_cents: M.toCents(effectiveAmount(changes, q.entity, account, month)), spent_cents: spent(account, month) })),
+  }));
+  return {
+    entity: q.entity,
+    months: months.map((month, i) => {
+      const limited = categories.map((c) => c.months[i]!).filter((c) => c.budgeted_cents > 0);
+      return { month, budgeted_cents: limited.reduce((s, c) => s + c.budgeted_cents, 0), spent_cents: limited.reduce((s, c) => s + c.spent_cents, 0) };
+    }),
+    categories,
+  };
+}
+
 // ---- Cash flow, spending, net worth --------------------------------------
 
 /** Sankey-ready income -> expenses flow for an entity (or all) over [from, to]. */

@@ -22,7 +22,7 @@ import { SimplefinError } from "./importers/simplefin";
 import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds, undoReview } from "./services/categorize";
 import { addAccount, addEntity, listEntities, updateAccount, updateEntity } from "./services/entities";
 import { listBudgets, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
-import { budgetReport, pnl } from "./services/reports";
+import { budgetHistory, budgetReport, pnl } from "./services/reports";
 import { importReiHub } from "./services/bank-imports";
 import { handleMcp } from "./mcp";
 import { checkedMileage, decodeVin, recordMileage, valuationHistory } from "./services/assets";
@@ -448,6 +448,10 @@ Object.assign(routes, {
   "GET /api/v1/reports/budget": async (req, _id, ctx) => {
     const q = new URL(req.url, "http://localhost").searchParams;
     return Response.json(await budgetReport(ctx, { entity: str(q.get("entity"), "entity"), month: str(q.get("month"), "month") }));
+  },
+  "GET /api/v1/reports/budget/history": async (req, _id, ctx) => {
+    const q = new URL(req.url, "http://localhost").searchParams;
+    return Response.json(await budgetHistory(ctx, { entity: str(q.get("entity"), "entity"), month: str(q.get("month"), "month"), count: q.get("months") === null ? undefined : Number(q.get("months")) }));
   },
 } satisfies Record<string, Handler>);
 
