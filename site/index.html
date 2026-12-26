@@ -23,6 +23,7 @@
       <a class="brand" href="#top" aria-label="WMMA home"><img src="img/logo.svg" alt="" width="26" height="26"><span>WMMA</span></a>
       <nav aria-label="Main">
         <a href="#features">Features</a>
+        <a href="#screenshots">Screenshots</a>
         <a href="#plain-text">Plain text</a>
         <a href="#self-host">Self-host</a>
       </nav>
@@ -325,6 +326,120 @@
     <span class="a">Expenses:Software</span>                  <span class="n">$15.00</span>
     <span class="a">Liabilities:Credit:RewardsCard</span>    <span class="n">$-15.00</span></code></pre>
           <div class="code-foot"><code>$ hledger -f main.journal bal Expenses --tag entity=studio</code></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ───────────── Screenshots (real app, data from scripts/demo-seed.ts) ───────────── -->
+    <section class="shots" id="screenshots">
+      <div class="wrap">
+        <div class="shots-head center reveal">
+          <p class="kicker">Screenshots</p>
+          <h2>See it for&nbsp;yourself.</h2>
+          <p class="muted">The real app, filled with made-up demo data. Select any screenshot to see it full size.</p>
+        </div>
+        <div class="shot-grid">
+          <figure class="shot wide reveal">
+            <a href="img/screenshots/dashboard-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/dashboard-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/dashboard-light.webp" alt="WMMA dashboard with income, spending, savings rate, insights and a spending chart" width="2800" height="1850" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Dashboard.</b> The month at a glance, and what needs your attention.</figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/cash-flow-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/cash-flow-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/cash-flow-light.webp" alt="Cash-flow Sankey diagram from income sources to savings and spending categories" width="2800" height="1850" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Cash flow.</b> Follow every dollar from paycheck to category.</figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/profit-loss-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/profit-loss-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/profit-loss-light.webp" alt="Profit and loss report for Studio LLC with net profit by month" width="2240" height="1480" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Profit &amp; loss.</b> Net profit by month for each business.</figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/budget-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/budget-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/budget-light.webp" alt="Budget overview with amount left to spend and progress bars per category" width="2240" height="1480" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Budget.</b> What’s left, what’s over and how you’re pacing.</figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/net-worth-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/net-worth-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/net-worth-light.webp" alt="Net worth chart over six months" width="2240" height="1480" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Net worth.</b> Cash, investments and property in one line.</figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/spending-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/spending-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/spending-light.webp" alt="Spending report broken down by category" width="2240" height="1480" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Spending.</b> Where it went, by group, category or merchant.</figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/recurring-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/recurring-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/recurring-light.webp" alt="Calendar of recurring bills and subscriptions" width="2240" height="1480" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Recurring.</b> Bills and subscriptions, found for you, on a calendar.</figcaption>
+          </figure>
+        </div>
+        <div class="shot-grid phones">
+          <figure class="shot reveal">
+            <a href="img/screenshots/phone-home-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/phone-home-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/phone-home-light.webp" alt="WMMA dashboard on a phone" width="780" height="1600" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Home</b></figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/phone-activity-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/phone-activity-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/phone-activity-light.webp" alt="Transaction list on a phone" width="780" height="1600" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Activity</b></figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/phone-budget-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/phone-budget-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/phone-budget-light.webp" alt="Budget overview on a phone" width="780" height="1600" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Budget</b></figcaption>
+          </figure>
+          <figure class="shot reveal">
+            <a href="img/screenshots/phone-net-worth-light.webp" data-shot>
+              <picture>
+                <source srcset="img/screenshots/phone-net-worth-dark.webp" media="(prefers-color-scheme: dark)">
+                <img src="img/screenshots/phone-net-worth-light.webp" alt="Net worth chart on a phone" width="780" height="1600" loading="lazy" decoding="async">
+              </picture>
+            </a>
+            <figcaption><b>Net worth</b></figcaption>
+          </figure>
         </div>
       </div>
     </section>
