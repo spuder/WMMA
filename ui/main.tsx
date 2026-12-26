@@ -25,13 +25,13 @@ const NAV = [
   { path: "/review", label: "Review", icon: Icon.swipe, tone: "review" },
   { path: "/cashflow", label: "Cash Flow", icon: Icon.bars, tone: "cashflow", desktopOnly: true },
   { path: "/reports", label: "Reports", icon: Icon.pie, tone: "reports" },
-  { path: "/budget", label: "Budget", icon: Icon.map, tone: "budget", desktopOnly: true },
+  { path: "/budget", label: "Budget", icon: Icon.map, tone: "budget" },
   { path: "/recurring", label: "Recurring", icon: Icon.calendar, tone: "recurring", desktopOnly: true },
   { path: "/investments", label: "Investments", icon: Icon.trend, tone: "investments", desktopOnly: true },
   { path: "/networth", label: "Net Worth", icon: Icon.layers, tone: "networth", desktopOnly: true },
   { path: "/forecast", label: "Forecast", icon: Icon.compass, tone: "forecast", desktopOnly: true },
   { path: "/more", label: "More", icon: Icon.more, tone: "more", mobileOnly: true },
-  { path: "/accounts", label: "Accounts", icon: Icon.bank, tone: "accounts" },
+  { path: "/accounts", label: "Accounts", icon: Icon.bank, tone: "accounts", desktopOnly: true },
   { path: "/imports", label: "Imports", icon: Icon.upload, tone: "imports", desktopOnly: true },
   { path: "/settings", label: "Settings", icon: Icon.gear, tone: "settings", desktopOnly: true },
 ];
@@ -124,7 +124,7 @@ function Shell() {
     }
   })();
 
-  const active = (p: string) => (p === "/" ? path === "/" : path.startsWith(p) || (p === "/more" && ["/accounts", "/imports", "/settings", "/cashflow", "/budget", "/recurring", "/investments", "/networth", "/forecast"].includes(path)));
+  const active = (p: string) => (p === "/" ? path === "/" : path.startsWith(p) || (p === "/more" && ["/accounts", "/imports", "/settings", "/cashflow", "/recurring", "/investments", "/networth", "/forecast"].includes(path)));
 
   return (
     <App.Provider value={{ entity, setEntity, entities, reviewCount, refreshReview, categories, reloadEntities: ents.reload, userName: me.data?.name ?? null }}>
