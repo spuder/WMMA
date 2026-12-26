@@ -368,6 +368,7 @@ textarea.input { height: auto; padding: 10px 12px; }
 .seg button { height: 30px; padding: 0 12px; border: 0; border-radius: 7px; background: transparent; font-weight: 550; font-size: 13px; color: var(--ink-2); cursor: pointer; transition: color 0.15s, background 0.15s; }
 .seg button:hover { color: var(--ink); }
 .seg button.active { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.08), 0 1px 4px rgba(0, 0, 0, 0.04); }
+@media (max-width: 379.98px) { .seg button { padding: 0 8px; } }
 .entity-pill {
   display: inline-flex; align-items: center; gap: 8px; height: 38px; padding: 0 12px; border-radius: 8px;
   border: 1px solid var(--line-strong); background: var(--surface); font-weight: 550; font-size: 14px; cursor: pointer; max-width: 60vw;
@@ -929,6 +930,7 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 
 /* business filter */
 .scope { display: inline-flex; align-items: center; gap: 6px; }
+@media (max-width: 699.98px) { .scope { flex-wrap: wrap; justify-content: flex-end; } }
 .scope-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn); flex: none; }
 .scope-opt { gap: 10px; }
 .scope-box { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border: 1.5px solid var(--line); border-radius: 5px; color: #fff; transition: background 0.12s, border-color 0.12s; }

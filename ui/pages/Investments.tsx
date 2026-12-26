@@ -71,7 +71,7 @@ export function Investments() {
   const slicesOf: Slice[] = accounts.filter((a) => (a.balance_cents.at(-1) ?? 0) > 0).sort((a, b) => b.balance_cents.at(-1)! - a.balance_cents.at(-1)!).map((a) => ({ key: a.account, text: a.name, emoji: "📈", cents: a.balance_cents.at(-1)!, label: a.name }));
   return (
     <div class="stack">
-      <div class="topbar">
+      <div class="topbar report-top">
         <h1>Investments</h1>
         <div class="toolbar">
           <Seg value={span} onChange={setSpan} label="Timeframe" options={SPANS} />
