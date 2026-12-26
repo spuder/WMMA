@@ -179,7 +179,7 @@ export function Review() {
         const key = Date.now();
         setCelebrate({ title: biggest.id === "all" ? "Inbox zero" : `${biggest.label} cleared`, badge: biggest.badge, key });
         navigator.vibrate?.([30, 40, 60, 40, 90]);
-        setTimeout(() => setCelebrate((c) => (c?.key === key ? null : c)), 2600);
+        setTimeout(() => setCelebrate((c) => (c?.key === key ? null : c)), 2200);
       }
     }
     clearedBefore.current = now;
@@ -520,8 +520,8 @@ function Celebration({ title, badge, next }: { title: string; badge: string; nex
     () =>
       Array.from({ length: 70 }, (_, i) => ({
         left: Math.random() * 100,
-        delay: Math.random() * 0.5,
-        dur: 1.6 + Math.random() * 1.1,
+        delay: Math.random() * 0.3,
+        dur: 1 + Math.random() * 0.7,
         rot: Math.random() * 720 - 360,
         drift: Math.random() * 160 - 80,
         color: CONFETTI_COLORS[i % CONFETTI_COLORS.length]!,
