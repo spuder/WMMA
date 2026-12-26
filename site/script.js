@@ -50,6 +50,13 @@ document.querySelectorAll('[data-copy]').forEach((btn) => {
   });
 });
 
+// Screenshots open in the theme they are shown in (the plain link is the light one).
+document.querySelectorAll('[data-shot]').forEach((a) => {
+  a.addEventListener('click', () => {
+    a.href = a.querySelector('img').currentSrc || a.href;
+  });
+});
+
 // Hero phone: accept a card every few seconds, the way the Review screen works.
 (() => {
   const card = document.querySelector('[data-card]');
