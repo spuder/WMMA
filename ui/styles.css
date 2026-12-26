@@ -1074,6 +1074,7 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 /* chart card: title, then a toolbar row over a full-width divider (Monarch) */
 .chart-card:has(> .chart-head) { padding: 0 0 16px; }
 .chart-card:has(> .chart-head) > :not(.chart-head) { margin-left: 18px; margin-right: 18px; }
+.chart-card:has(> .chart-head) > .chart { width: auto; }
 .chart-head { margin-bottom: 16px; border-bottom: 1px solid var(--line); }
 .chart-title { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 18px 20px 10px; }
 .chart-title h2 { margin: 0; font-size: 16px; font-weight: 600; }
