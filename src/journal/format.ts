@@ -91,13 +91,17 @@ export function validateTransaction(t: Transaction): void {
   validateFreeText("payee", t.payee, false);
   if (t.note !== undefined) validateFreeText("note", t.note, true);
   validateTags(t.tags);
-  if (t.postings.length < 2) fail("a transaction needs at least two postings");
-  for (const p of t.postings) {
+  validatePostings(t.postings);
+}
+
+export function validatePostings(postings: readonly Posting[]): void {
+  if (postings.length < 2) fail("a transaction needs at least two postings");
+  for (const p of postings) {
     validateAccount(p.account);
     M.cents(p.amount); // asserts integer cents
     if (p.tags) validateTags(p.tags);
   }
-  const total = M.sum(t.postings.map((p) => p.amount));
+  const total = M.sum(postings.map((p) => p.amount));
   if (!M.isZero(total)) fail(`transaction does not balance (off by ${M.format(total)})`);
 }
 
@@ -138,16 +142,19 @@ export function formatTransaction(t: Transaction): string {
   const tagStr = formatTags(t.tags);
   const lines = [tagStr ? `${header}  ; ${tagStr}` : header];
 
-  const width = Math.max(...t.postings.map((p) => p.account.length));
-  const amounts = t.postings.map((p) => M.toJournal(p.amount));
+  return [...lines, ...postingLines(t.postings)].join("\n") + "\n";
+}
+
+/** The indented lines under a transaction's header. */
+export function postingLines(postings: readonly Posting[]): string[] {
+  const width = Math.max(...postings.map((p) => p.account.length));
+  const amounts = postings.map((p) => M.toJournal(p.amount));
   const amtWidth = Math.max(...amounts.map((a) => a.length));
-  t.postings.forEach((p, i) => {
-    let line = `    ${p.account.padEnd(width)}  ${amounts[i]!.padStart(amtWidth)}`;
+  return postings.map((p, i) => {
+    const line = `    ${p.account.padEnd(width)}  ${amounts[i]!.padStart(amtWidth)}`;
     const pt = p.tags ? formatTags(p.tags) : "";
-    if (pt) line += `  ; ${pt}`;
-    lines.push(line);
+    return pt ? `${line}  ; ${pt}` : line;
   });
-  return lines.join("\n") + "\n";
 }
 
 /** hledger account types (A L E R X C V). */

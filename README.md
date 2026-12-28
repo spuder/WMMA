@@ -93,6 +93,10 @@ No server environment variables are needed. WMMA stores the claimed Access URL
 encrypted using a generated key in a separate persistent Docker volume. After
 connecting, open **Imports** and select **Sync SimpleFIN now**. New bank accounts
 are created automatically on the first sync; review them under **Accounts**.
+SimpleFIN only provides the last 90 days, so WMMA adds an opening balance for
+everything before that. If an account also holds statements, YNAB or manual
+entries, WMMA shows the difference after a sync and lets you add it yourself
+(also `wmma opening-balance <account-slug>`).
 Back up the `wmma-secret-key` volume along with `wmma-data`; the encrypted
 credentials cannot be recovered without it. `WMMA_SECRET_KEY` remains available
 only to migrate secrets from older deployments.
@@ -188,7 +192,7 @@ Write tools: `categorize_transaction`, `set_entity`, `split_transaction`, `creat
 
 | | |
 | --- | --- |
-| Entities & accounts | `GET/POST /entities`, `PATCH /entities/:slug`, `GET/POST /accounts`, `PATCH /accounts/:slug` |
+| Entities & accounts | `GET/POST /entities`, `PATCH /entities/:slug`, `GET/POST /accounts`, `PATCH /accounts/:slug`, `POST /accounts/:slug/opening-balance` |
 | Transactions | `GET /transactions?from&to&account&entity&category&text&limit&offset`, `PATCH /transactions/:id` (`category`, `entity`, `memo`), `POST /transactions/:id/split`, `POST /transfers`, `POST /valuations` |
 | Categorization | `GET /review`, `POST /review/:id`, `POST /review/:id/undo`, `GET/POST /rules`, `GET/PUT /mappings` (`apply: true` regenerates), `POST /categorize` |
 | Imports | `POST /imports` (multipart: `ynab-csv`, `qfx`, `csv`, `reihub`), `POST /imports/ynab-api`, `POST /sync/simplefin`, `GET /import-runs`, `GET/PUT /csv-profiles[/:name]`, `GET /duplicates`, `POST /duplicates/:id` |

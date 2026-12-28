@@ -15,7 +15,7 @@ import { OfxError, parseOfx } from "../importers/ofx";
 import { defaultReiHubAccount, parseReiHubCsv, type ReiHubColumns, type ReiHubRecord } from "../importers/reihub/csv";
 import type { DateFormat } from "../importers/ynab/csv";
 import { addEntity, updateAccount } from "./entities";
-import { fetchAccounts, normaliseSimplefin, simplefinErrors } from "../importers/simplefin";
+import { epochToDate, fetchAccounts, incompleteAccounts, normaliseSimplefin, simplefinErrors } from "../importers/simplefin";
 import {
   balancesFrom,
   createAccount,
@@ -29,6 +29,7 @@ import {
 import { ServiceError, type ServiceContext } from "./context";
 import { allRefs, applyMatch, parseAltIds, planMatches, refKey, type ExistingEntry, type IncomingRecord } from "./dedup";
 import { runCategorization, serial, storeRaw } from "./imports";
+import { absorbIntoOpeningBalances, ensureOpeningBalance, isOpeningEntry, type OpeningBalanceResult } from "./opening-balances";
 import type { CategorizeSummary } from "./categorize";
 
 export type BankSource = "qfx" | "csv" | "simplefin" | "reihub";
@@ -59,6 +60,8 @@ export interface BankImportResult {
   needsReview: number;
   createdAccounts: Array<{ slug: string; name: string; hledgerAccount: string; kind: AccountKind; entity: string; kindGuessed: boolean }>;
   balances: Array<{ account: string; asOf: string; source: string; wmma: string; match: boolean }>;
+  /** Opening balances posted by this sync, or accounts that look like they need one. */
+  openingBalances: OpeningBalanceResult[];
   errors: string[];
   categorization: CategorizeSummary | { error: string };
 }
@@ -68,12 +71,12 @@ interface ResolvedBank {
   account: AccountRow;
 }
 
-/** Existing journal entries, as dedup sees them. */
+/** Existing journal entries, as dedup sees them. WMMA's own opening balances aren't bank records, so nothing may merge into them. */
 export function existingEntries(txns: HledgerTransaction[]): ExistingEntry[] {
   return txns.flatMap((t) => {
     const tags = new Map(t.ttags);
     const wmmaId = tags.get("wmma_id");
-    if (!wmmaId) return [];
+    if (!wmmaId || isOpeningEntry(t)) return [];
     const source = tags.get("source");
     const sourceId = tags.get("source_id");
     return [
@@ -166,7 +169,7 @@ function toTransaction(rec: BankRecord, account: AccountRow, source: BankSource,
 export async function ingest(
   ctx: ServiceContext,
   actor: string,
-  p: { source: BankSource; file: string | null; datas: BankAccountData[]; options: BankImportOptions; inputs: unknown; upstreamErrors?: string[] },
+  p: { source: BankSource; file: string | null; datas: BankAccountData[]; options: BankImportOptions; inputs: unknown; upstreamErrors?: string[]; opening?: { windowStart: string; incomplete: Set<string> } },
 ): Promise<BankImportResult> {
   const runId = ulid();
   ctx.db.query("INSERT INTO import_runs (id, source, file, actor, started) VALUES (?, ?, ?, ?, ?)").run(runId, p.source, p.file, actor, nowIso());
@@ -240,6 +243,7 @@ export async function ingest(
     for (const f of fresh) bySlug.set(f.slug, [...(bySlug.get(f.slug) ?? []), f.txn]);
     for (const [slug, list] of bySlug) await ctx.store.appendTransactions(slug, list);
     for (const m of merges) await ctx.store.updateTransaction(m.entry.file, m.entry.wmmaId, m.update);
+    await absorbIntoOpeningBalances(ctx, actor, p.source, fresh.map((f) => f.txn));
 
     const insertReview = ctx.db.query(
       "INSERT OR IGNORE INTO duplicate_candidates (id, run_id, source, source_id, account_slug, record, candidates, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
@@ -254,8 +258,20 @@ export async function ingest(
       }
     })();
 
+    let ledger = await ctx.hledger.transactions();
+    const openingBalances: OpeningBalanceResult[] = [];
+    if (p.opening) {
+      for (const { data, account } of resolved) {
+        // A cut-short transaction list would be baked into the opening balance: wait for a complete one.
+        if (!data.balance || p.opening.incomplete.has(data.externalKey)) continue;
+        const r = await ensureOpeningBalance(ctx, actor, account, data.balance, p.opening.windowStart, ledger);
+        if (r) openingBalances.push(r);
+      }
+      if (openingBalances.some((r) => r.status === "posted")) ledger = await ctx.hledger.transactions();
+    }
+
     // Balance check (informational: a partial history won't match).
-    const wmma = balancesFrom(await ctx.hledger.transactions());
+    const wmma = balancesFrom(ledger);
     const balances = resolved
       .filter((r) => r.data.balance)
       .map(({ data, account }) => {
@@ -279,6 +295,7 @@ export async function ingest(
         needsReview: review.map((r) => ({ source_id: r.sourceId, candidates: r.candidates })),
         skippedDuplicates,
         createdAccounts,
+        ...(openingBalances.length ? { openingBalances } : {}),
       },
     });
 
@@ -292,6 +309,7 @@ export async function ingest(
       needsReview: review.length,
       createdAccounts,
       balances,
+      openingBalances,
       errors,
       categorization: await runCategorization(ctx, actor, fresh.map((f) => String(f.txn.tags["wmma_id"]))),
     };
@@ -357,6 +375,11 @@ export function importBankCsv(
 }
 
 const SIMPLEFIN_LAST_SYNC = "simplefin.last_sync";
+const DAY_MS = 86_400_000;
+/** The most history SimpleFIN Bridge returns in one request. */
+const SIMPLEFIN_WINDOW_DAYS = 90;
+/** Overlap the previous sync to catch late-posting transactions. */
+const SIMPLEFIN_OVERLAP_DAYS = 14;
 
 export function syncSimplefin(
   ctx: ServiceContext,
@@ -367,18 +390,34 @@ export function syncSimplefin(
     const url = (await ctx.secrets?.get("simplefin_access_url")) ?? null;
     if (!url) throw new ServiceError("Connect SimpleFIN in Settings before syncing", 422);
     const last = (ctx.db.query("SELECT value FROM settings WHERE key = ?").get(SIMPLEFIN_LAST_SYNC) as { value: string } | null)?.value;
-    // Overlap the previous sync by 14 days to catch late-posting transactions; first sync: 90 days.
-    const start = opts.startDate
-      ? new Date(`${opts.startDate}T00:00:00Z`)
-      : new Date((last ? Date.parse(last) : Date.now() - 76 * 86_400_000) - 14 * 86_400_000);
-    if (Number.isNaN(start.getTime())) throw new ServiceError("startDate must be YYYY-MM-DD");
     const syncedAt = nowIso();
-    const set = await fetchAccounts(url, { startDate: start, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
-    const all = normaliseSimplefin(set, ctx.config.tz);
-    saveSimplefinSnapshot(ctx, all, syncedAt);
-    const assignments = mergeSimplefinAssignments(all, savedSimplefinMappings(ctx), opts.accounts);
-    const datas = all.filter((data) => (assignments ? Boolean(assignments[data.externalKey]) && assignments[data.externalKey]?.skip !== true : true));
-    if (datas.length === 0) throw new ServiceError("Select at least one SimpleFIN account to sync", 422);
+    const since = (lastSync: string | null | undefined) => {
+      const earliest = Date.parse(syncedAt) - SIMPLEFIN_WINDOW_DAYS * DAY_MS;
+      return new Date(lastSync ? Math.max(earliest, Date.parse(lastSync) - SIMPLEFIN_OVERLAP_DAYS * DAY_MS) : earliest);
+    };
+    let start = opts.startDate ? new Date(`${opts.startDate}T00:00:00Z`) : since(last);
+    if (Number.isNaN(start.getTime())) throw new ServiceError("startDate must be YYYY-MM-DD");
+    const load = async () => {
+      const set = await fetchAccounts(url, { startDate: start, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+      const all = normaliseSimplefin(set, ctx.config.tz);
+      saveSimplefinSnapshot(ctx, all, syncedAt);
+      const assignments = mergeSimplefinAssignments(all, savedSimplefinMappings(ctx), opts.accounts);
+      const datas = all.filter((data) => (assignments ? Boolean(assignments[data.externalKey]) && assignments[data.externalKey]?.skip !== true : true));
+      if (datas.length === 0) throw new ServiceError("Select at least one SimpleFIN account to sync", 422);
+      return { set, assignments, datas };
+    };
+    // Which accounts a sync covers is only known from the response. If one of them is new, or was
+    // switched off or failing for a while, ask again from where that account left off.
+    const lastSyncs = new Map((ctx.db.query("SELECT simplefin_id, last_sync FROM simplefin_syncs").all() as Array<{ simplefin_id: string; last_sync: string }>).map((r) => [r.simplefin_id, r.last_sync]));
+    let { set, assignments, datas } = await load();
+    if (!opts.startDate) {
+      const needed = new Date(Math.min(...datas.map((d) => since(lastSyncs.get(d.externalKey)).getTime())));
+      if (needed < start) {
+        start = needed;
+        ({ set, assignments, datas } = await load());
+      }
+    }
+    const incomplete = incompleteAccounts(set);
     const file = await storeRaw(ctx, "simplefin", `accounts-${syncedAt.replace(/[:.]/g, "")}.json`, JSON.stringify(set, null, 1));
     const result = await ingest(ctx, actor, {
       source: "simplefin",
@@ -387,7 +426,13 @@ export function syncSimplefin(
       options: { ...opts, ...(assignments ? { accounts: assignments } : {}) },
       inputs: { startDate: start.toISOString().slice(0, 10), defaultEntity: opts.defaultEntity, accounts: assignments, file },
       upstreamErrors: simplefinErrors(set),
+      opening: { windowStart: epochToDate(start.getTime() / 1000, ctx.config.tz), incomplete },
     });
+    const markSynced = ctx.db.query("INSERT OR REPLACE INTO simplefin_syncs (simplefin_id, last_sync) VALUES (?, ?)");
+    for (const d of datas) {
+      // A shorter startDate chosen by hand doesn't count: the rest is still to be fetched.
+      if (!incomplete.has(d.externalKey) && start <= since(lastSyncs.get(d.externalKey))) markSynced.run(d.externalKey, syncedAt);
+    }
     ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(SIMPLEFIN_LAST_SYNC, syncedAt);
     return result;
   });
@@ -597,6 +642,7 @@ export async function resolveDuplicate(
     if (action.action === "import") {
       const txn = toTransaction(rec, account, source, dup.source_id);
       await ctx.store.appendTransactions(account.slug, [txn]);
+      await absorbIntoOpeningBalances(ctx, actor, source, [txn]);
       after = { wmma_id: txn.tags["wmma_id"] };
     } else if (action.action === "merge") {
       if (!dup.candidates.includes(action.wmmaId)) throw new ServiceError("wmmaId is not one of the candidates");

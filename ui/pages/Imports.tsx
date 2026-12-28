@@ -107,6 +107,21 @@ export function Imports() {
       setBusy(null);
     }
   };
+  const setOpening = async (slug: string) => {
+    try {
+      const r = await api(`/accounts/${slug}/opening-balance`, { body: {} });
+      const name = last?.openingBalances.find((o: any) => o.slug === slug)?.account;
+      setLast((l: any) => l && {
+        ...l,
+        openingBalances: l.openingBalances.map((o: any) => (o.slug === slug ? { ...o, status: "posted", amount: r.opening, date: r.date } : o)),
+        balances: l.balances.map((b: any) => (b.account === name ? { ...b, wmma: b.source, match: true } : b)),
+      });
+      accts.reload();
+      toast("Opening balance set");
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
   const resolveDup = async (id: string, body: unknown) => {
     try {
       await api(`/duplicates/${id}`, { body });
@@ -165,6 +180,18 @@ export function Imports() {
                 ))}
               </div>
             )}
+            {(last.openingBalances ?? []).map((o: any) => (
+              <div class="small" style={{ marginTop: 10 }} key={o.slug}>
+                {o.status === "posted" ? (
+                  <span class="muted">{o.account}: opening balance of {o.amount} on {o.date}, for history before SimpleFIN's.</span>
+                ) : (
+                  <span>
+                    {o.account} is off by {o.amount}. WMMA didn't add an opening balance because {o.reason}.{" "}
+                    {o.canSet && <button class="linkbtn small" onClick={() => setOpening(o.slug)}>Set opening balance</button>}
+                  </span>
+                )}
+              </div>
+            ))}
             {(last.errors ?? []).map((e: string) => (
               <div class="error small" style={{ marginTop: 10 }}>{e}</div>
             ))}
