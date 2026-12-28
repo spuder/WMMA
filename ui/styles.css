@@ -662,7 +662,7 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 }
 @keyframes quest-flow { to { background-position: -200% 0; } }
 
-.milestones { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+.milestones { flex: 1; min-width: 0; display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
 .milestones::-webkit-scrollbar { display: none; }
 .ms {
   display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px;
@@ -676,6 +676,15 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 .ms-cleared .ms-emoji { filter: none; opacity: 1; }
 @keyframes chip-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
 @keyframes badge-pop { 0% { transform: scale(0.3) rotate(-30deg); } 60% { transform: scale(1.35) rotate(8deg); } 100% { transform: scale(1) rotate(0); } }
+
+/* Opens the cards saved for later, and leads back to the rest of the deck. Stays put while the milestones scroll. */
+.later-toggle {
+  position: relative; display: inline-flex; flex: none; align-items: center; gap: 3px; height: 26px; padding: 0 9px; border: 0; border-radius: 999px;
+  background: var(--warn-soft); color: var(--warn); font: inherit; font-size: 12px; font-weight: 700; white-space: nowrap; cursor: pointer;
+}
+.later-toggle::after { content: ""; position: absolute; inset: -9px -8px -11px; } /* finger-sized tap area */
+.later-toggle svg { width: 13px; height: 13px; }
+.later-toggle:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
 /* Sits over the top bar and quest strip, so the next card stays readable underneath. */
 .celebrate { position: fixed; inset: 0; z-index: 60; display: grid; place-items: start center; align-content: start; padding-top: calc(44px + env(safe-area-inset-top)); pointer-events: none; overflow: hidden; animation: celebrate-fade 2.2s ease forwards; }

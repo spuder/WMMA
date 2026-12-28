@@ -129,7 +129,7 @@ describe("swipe review on a phone", () => {
     await until(() => top().includes("GROCER #14"));
     expect(posts.length).toBe(0);
     expect($(".sheet")).toBeNull();
-    expect($("[title=\"Saved for later\"]")!.textContent).toBe("⏳1");
+    expect($(".later-toggle")!.textContent).toBe("⏳ 1 later");
     expect(JSON.parse(localStorage.getItem("wmma.review.later")!)).toEqual(["W5"]);
 
     // 2. Swipe right: accept Jev's pick.
@@ -370,4 +370,48 @@ describe("milestones and cards saved for later", () => {
     await until(() => title() === "2 to clear · Everything");
     expect(party()).toBe("");
   });
+
+  test("the saved cards can be reviewed at any time, then the deck carries on", async () => {
+    await start([item("Q1", 40), item("Q2", 50), item("Q3", 60), item("Y1", 101)]);
+    expect($(".later-toggle")).toBeNull();
+    await defer("Q1");
+    await defer("Q2");
+    const toggle = async () => {
+      await ready();
+      ($(".later-toggle") as HTMLButtonElement).click();
+    };
+    expect(top()).toContain("SHOP Q3");
+    await toggle();
+    await until(() => top().includes("SHOP Q1"));
+    expect(title()).toBe("2 saved for later");
+    expect($(".later-toggle")!.getAttribute("aria-label")).toBe("Back to This quarter");
+
+    // Still undecided: on to the next saved card, not the rest of the deck.
+    await defer("Q1");
+    expect(top()).toContain("SHOP Q2");
+    // Leave part way.
+    await toggle();
+    await until(() => top().includes("SHOP Q3"));
+    expect(title()).toBe("1 to clear · This quarter");
+
+    // Sorting the last saved card leads back to the deck by itself.
+    await toggle();
+    await accept("Q2");
+    expect(title()).toBe("1 saved for later");
+    await accept("Q1");
+    await until(() => top().includes("SHOP Q3"));
+    expect($(".later-toggle")).toBeNull();
+    expect([title(), bar()]).toEqual(["1 to clear · This quarter", "2/3"]);
+
+    // Undo returns to the saved card it takes back.
+    await ready();
+    ($(".round.undo") as HTMLButtonElement).click();
+    await until(() => top().includes("SHOP Q1"));
+    expect(title()).toBe("1 saved for later");
+    await accept("Q1");
+    // A new "later" doesn't jump back into the saved cards.
+    await defer("Q3");
+    expect(top()).toContain("SHOP Y1");
+    expect(title()).toBe("1 to clear · This year");
+  }, 15000);
 });

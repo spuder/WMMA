@@ -8,6 +8,7 @@
  * clear one after another; accepts feed the 3-swipe rule learning on the server.
  * A milestone is cleared once only cards saved for later are left in it; those
  * come back at the end, under "Everything", so the deck and milestones stay in step.
+ * The "saved for later" button deals only the saved cards, at any time.
  */
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError, catLabel, dayLabel, leaf, money, useApi } from "../api";
@@ -32,6 +33,8 @@ interface Step {
   account: string | null;
   later: string[];
   streak: number;
+  /** Whether it was done while going through the saved cards. */
+  revisit: boolean;
 }
 
 /** "Always": make the choice a rule for the payee, at any amount or only this one. */
@@ -87,6 +90,8 @@ export function Review() {
   const [sorted, setSorted] = useState<string[]>([]);
   const [learned, setLearned] = useState(0);
   const [later, setLater] = useState<string[]>(loadLater);
+  /** Going back through the cards saved for later, instead of the whole deck. */
+  const [revisit, setRevisit] = useState(false);
   const [streak, setStreak] = useState(0);
   /** What was done since opening the screen, newest last. */
   const [history, setHistory] = useState<Step[]>([]);
@@ -160,7 +165,7 @@ export function Review() {
   };
 
   // Newest first; cards set aside for later go to the back, in the order they were set aside.
-  const queue = useMemo(() => {
+  const deck = useMemo(() => {
     const laterRank = new Map(later.map((id, i) => [id, i]));
     return (items ?? [])
       .filter((i) => !entity || i.entity === entity)
@@ -171,6 +176,16 @@ export function Review() {
         return b.date.localeCompare(a.date) || b.wmma_id.localeCompare(a.wmma_id);
       });
   }, [items, entity, later]);
+  const saved = useMemo(() => {
+    const laterIds = new Set(later);
+    return deck.filter((i) => laterIds.has(i.wmma_id));
+  }, [deck, later]);
+  const revisiting = revisit && saved.length > 0;
+  const queue = revisiting ? saved : deck;
+  // Back to the whole deck after the last saved card; the next "later" must not reopen this view.
+  useEffect(() => {
+    if (revisit && saved.length === 0) setRevisit(false);
+  }, [revisit, saved.length]);
   const card = queue[0];
   const selected = card && ((picked?.id === card.wmma_id && card.jev_choices.find((c) => c.account === picked.account)) || card.jev_choices[0]);
   const always = card && alwaysFor?.id === card.wmma_id ? alwaysFor.scope : null;
@@ -180,7 +195,7 @@ export function Review() {
   const tiers = useMemo(() => {
     const laterIds = new Set(later);
     return MILESTONES.map((m) => {
-      const inTier = queue.filter((i) => within(m, i.date));
+      const inTier = deck.filter((i) => within(m, i.date));
       const saved = inTier.filter((i) => laterIds.has(i.wmma_id)).length;
       // Saved cards wait at the back of the whole deck, so they must not hold up a dated milestone.
       // "Everything" does count them: it is only cleared when the queue is really empty.
@@ -188,7 +203,7 @@ export function Review() {
       const done = sorted.filter((d) => within(m, d)).length;
       return { ...m, left, saved, done, total: left + done, cleared: left === 0 };
     });
-  }, [queue, sorted, later]);
+  }, [deck, sorted, later]);
   const current = tiers.find((t) => !t.cleared) ?? tiers[tiers.length - 1]!;
 
   // Celebrate each milestone the moment it's cleared during this session.
@@ -265,7 +280,7 @@ export function Review() {
       setItems((xs) => (xs ?? []).filter((x) => !gone.has(x.wmma_id)));
       setSorted((d) => [...d, ...goneDates]);
       setStreak((n) => n + 1);
-      setHistory((h) => [...h, { item, account, later, streak }]);
+      setHistory((h) => [...h, { item, account, later, streak, revisit: revisiting }]);
       updateLater((ids) => ids.filter((id) => !gone.has(id)));
       if (scope) setAlwaysFor(null);
       if (r.ruleCreated) setLearned((n) => n + 1);
@@ -287,6 +302,7 @@ export function Review() {
     }
   }
 
+  const toggleRevisit = () => !busy && saved.length > 0 && saved.length < deck.length && setRevisit(!revisiting);
   const choose = () => card && !busy && setPicker(true);
   /** Without a suggestion there is nothing to accept yet, so ask for the category instead. */
   const accept = () => (selected ? card && !busy && resolve(card, selected.account, "right") : choose());
@@ -299,7 +315,7 @@ export function Review() {
     setStreak(0);
     await new Promise((res) => setTimeout(res, 220));
     updateLater((ids) => [...ids.filter((id) => id !== card.wmma_id), card.wmma_id]);
-    setHistory((h) => [...h, { item: card, account: null, later, streak }]);
+    setHistory((h) => [...h, { item: card, account: null, later, streak, revisit: revisiting }]);
     setFly(null);
     setDrag({ dx: 0, dy: 0, active: false });
     setBusy(false);
@@ -332,6 +348,7 @@ export function Review() {
       }
       updateLater(() => lastStep.later);
       setStreak(lastStep.streak);
+      setRevisit(lastStep.revisit); // so the card that comes back is the one on top
       setPicked(null);
       setCelebrate(null);
       drop();
@@ -356,6 +373,7 @@ export function Review() {
       if (e.key === "ArrowRight") accept();
       else if (e.key === "ArrowLeft" || e.key.toLowerCase() === "s") deferCard();
       else if (e.key.toLowerCase() === "a") setAlways(always ? null : "payee");
+      else if (e.key.toLowerCase() === "l") toggleRevisit();
       else if (e.key === "ArrowDown" || e.key.toLowerCase() === "c" || e.key === "/") {
         e.preventDefault();
         choose();
@@ -404,7 +422,6 @@ export function Review() {
         : `translate(${drag.dx}px, ${drag.dy}px) rotate(${drag.dx / 18}deg)`;
   const yes = Math.max(0, Math.min(1, drag.dx / THRESHOLD));
   const no = Math.max(0, Math.min(1, -drag.dx / THRESHOLD));
-  const laterCount = queue.filter((i) => later.includes(i.wmma_id)).length;
   const sessionDone = sorted.length;
   const undoLabel = lastStep ? `Undo ${lastStep.item.payee} → ${lastStep.account ? leaf(lastStep.account) : "Later"}` : "Nothing to undo";
 
@@ -448,7 +465,7 @@ export function Review() {
           )}
         </div>
       )}
-      {items && (card || sessionDone > 0) && <Quest tiers={tiers} current={current} streak={streak} sessionDone={sessionDone} later={laterCount} />}
+      {items && (card || sessionDone > 0) && <Quest tiers={tiers} current={current} streak={streak} sessionDone={sessionDone} saved={saved.length} revisiting={revisiting} onRevisit={saved.length < deck.length ? toggleRevisit : null} />}
       {items && !card && (
         <div class="card done">
           <div class="emoji">🏆</div>
@@ -534,7 +551,7 @@ export function Review() {
             </button>
           </div>
           <div class="muted tiny hide-sm">
-            <span class="kbd">←</span> later · <span class="kbd">↓</span> other category · <span class="kbd">→</span> accept · <span class="kbd">A</span> always · <span class="kbd">⌘Z</span> undo
+            <span class="kbd">←</span> later · <span class="kbd">↓</span> other category · <span class="kbd">→</span> accept · <span class="kbd">A</span> always · <span class="kbd">L</span> saved cards · <span class="kbd">⌘Z</span> undo
           </div>
         </div>
       )}
@@ -568,7 +585,26 @@ type Tier = Milestone & { left: number; saved: number; done: number; total: numb
  * The game layer, kept to a slim strip: how many to go for the current
  * milestone, a progress bar, then the milestone trail (cleared ones become badges).
  */
-function Quest({ tiers, current, streak, sessionDone, later }: { tiers: Tier[]; current: Tier; streak: number; sessionDone: number; later: number }) {
+function Quest({
+  tiers,
+  current,
+  streak,
+  sessionDone,
+  saved,
+  revisiting,
+  onRevisit,
+}: {
+  tiers: Tier[];
+  current: Tier;
+  streak: number;
+  sessionDone: number;
+  /** Cards saved for later. */
+  saved: number;
+  /** Going through the saved cards now, rather than the whole deck. */
+  revisiting: boolean;
+  /** Opens or leaves the saved cards; null when the deck holds nothing else. */
+  onRevisit: (() => void) | null;
+}) {
   const pct = current.total ? Math.round((current.done / current.total) * 100) : 100;
   const trail = tiers.filter((t) => t.id !== "all" || t.total > 0);
   const stripRef = useRef<HTMLDivElement>(null);
@@ -579,7 +615,11 @@ function Quest({ tiers, current, streak, sessionDone, later }: { tiers: Tier[]; 
   return (
     <div class="quest card">
       <div class="quest-row">
-        {current.cleared ? (
+        {revisiting ? (
+          <div class="quest-title">
+            <span key={saved} class="quest-left num">{saved}</span> saved for later
+          </div>
+        ) : current.cleared ? (
           <div class="quest-title">👑 Inbox zero</div>
         ) : (
           <div class="quest-title">
@@ -587,25 +627,34 @@ function Quest({ tiers, current, streak, sessionDone, later }: { tiers: Tier[]; 
           </div>
         )}
         <div class="quest-meta">
-          <span class="quest-bar-label num" title={`${current.label}: ${current.done} of ${current.total} sorted`}>
-            {current.done}/{current.total}
-          </span>
+          {!revisiting && (
+            <span class="quest-bar-label num" title={`${current.label}: ${current.done} of ${current.total} sorted`}>
+              {current.done}/{current.total}
+            </span>
+          )}
           <span title="Sorted this session">⚡{sessionDone}</span>
           {streak >= 3 && <span key={streak} class="streak" title="In a row">🔥{streak}</span>}
-          {later > 0 && <span title="Saved for later">⏳{later}</span>}
         </div>
       </div>
-      <div class="milestones" ref={stripRef}>
-        {trail.map((t) => (
-          <span
-            class={`ms${t.cleared ? " ms-cleared" : ""}${t.id === current.id && !t.cleared ? " ms-now" : ""}`}
-            title={`${t.label} · ${t.days === Infinity ? "every transaction" : t.days === 0 ? "dated today" : `last ${t.days + 1} days`}${t.cleared ? " · cleared" : ` · ${t.left} to go`}${t.saved ? ` · ${t.saved} saved for later` : ""}`}
-          >
-            <span class="ms-emoji" aria-hidden="true">{t.badge}</span>
-            {t.id === current.id && !t.cleared && <span class="ms-label">{t.label}</span>}
-            <span class="ms-count num">{t.cleared ? "✓" : t.left}</span>
-          </span>
-        ))}
+      <div class="quest-row">
+        <div class="milestones" ref={stripRef}>
+          {trail.map((t) => (
+            <span
+              class={`ms${t.cleared ? " ms-cleared" : ""}${t.id === current.id && !t.cleared ? " ms-now" : ""}`}
+              title={`${t.label} · ${t.days === Infinity ? "every transaction" : t.days === 0 ? "dated today" : `last ${t.days + 1} days`}${t.cleared ? " · cleared" : ` · ${t.left} to go`}${t.saved ? ` · ${t.saved} saved for later` : ""}`}
+            >
+              <span class="ms-emoji" aria-hidden="true">{t.badge}</span>
+              {t.id === current.id && !t.cleared && <span class="ms-label">{t.label}</span>}
+              <span class="ms-count num">{t.cleared ? "✓" : t.left}</span>
+            </span>
+          ))}
+        </div>
+        {saved > 0 && onRevisit && (
+          <button class="later-toggle" aria-pressed={revisiting} onClick={onRevisit} aria-label={revisiting ? `Back to ${current.label}` : `Review ${saved} saved for later`}>
+            {revisiting ? "Back" : `⏳ ${saved} later`}
+            {!revisiting && <Icon.chevron />}
+          </button>
+        )}
       </div>
       <div class="quest-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label={`${current.label}: ${current.left} to go`}>
         <div key={current.id} style={{ width: `${pct}%` }} />
