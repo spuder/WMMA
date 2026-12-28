@@ -26,6 +26,7 @@ const queue: Item[] = [
 
 const posts: Array<{ id: string; account: string; always?: string }> = [];
 const undone: string[] = [];
+const memos: Array<{ id: string; memo: string | null }> = [];
 let refreshes = 0;
 
 const realFetch = globalThis.fetch;
@@ -56,6 +57,13 @@ beforeAll(() => {
       expect(posts.pop()!.id).toBe(u[1]!);
       return Response.json({ items: queue.filter((q) => q.wmma_id === u[1] || (learned && q.wmma_id === "W5")), ruleRemoved: learned });
     }
+    const t = /\/api\/v1\/transactions\/(\w+)$/.exec(url);
+    if (t && init?.method === "PATCH") {
+      const { memo } = JSON.parse(String(init.body));
+      memos.push({ id: t[1]!, memo });
+      return Response.json({ note: memo });
+    }
+    if (t) return Response.json({ note: null });
     return Response.json({ error: "unexpected " + url }, { status: 500 });
   }) as typeof fetch;
 });
@@ -244,5 +252,21 @@ describe("swipe review on a phone", () => {
     expect(undone).toEqual(["W0", "W1", "W2", "W3", "W4"]); // "later" never reached the server
     expect($(".quest-bar-label")!.textContent).toBe("0/6");
     expect(($(".round.undo") as HTMLButtonElement).disabled).toBe(true);
+
+    // 10. The note wraps in a box sized by a copy of its text, so none of it is cut off. Enter saves it as one line.
+    const note = () => topCard()!.querySelector("textarea.review-note") as HTMLTextAreaElement;
+    await until(() => !note().disabled);
+    const long = "10/08 PAYPAL *LEMONSQUEEZ 402-935-7733 CA";
+    note().focus();
+    note().value = long.replace(" CA", "\nCA");
+    note().dispatchEvent(new Event("input", { bubbles: true }));
+    await until(() => note().parentElement!.dataset.text === note().value);
+    press({ key: "ArrowRight" }, note()); // moves the caret, doesn't accept the card
+    const enter = new KeyboardEvent("keydown", { bubbles: true, cancelable: true, key: "Enter" });
+    note().dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(true);
+    await until(() => note().value === long);
+    expect(memos).toEqual([{ id: "W5", memo: long }]);
+    expect(posts.length).toBe(0);
   });
 });
