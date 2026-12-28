@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, catLabel, dayLabel, leaf, money, rangeLabel, useApi } from "../api";
 import { Avatar, CategoryPicker, CatName, CellMenu, ErrorBox, Icon, Loading, MenuOption, Sheet, toast } from "../components/ui";
 import { businessStyle, EntitySwitcher, go, transactionEntity, useApp, type Entity } from "../app";
-import { ago, PullToSync, SimplefinProblems, useSimplefinSync } from "../components/simplefin";
+import { ago, PullToSync, SimplefinProblems, SyncQuota, useSimplefinSync } from "../components/simplefin";
 import { loadLogos, retryLogo, usePayeeLogo } from "../logos";
 
 export interface Txn {
@@ -487,7 +487,7 @@ export function Transactions({ query }: { query: URLSearchParams }) {
           <h1>Activity</h1>
           {bank.ready && (
             <div class="muted tiny" aria-live="polite">
-              {bank.syncing ? "Syncing with SimpleFIN…" : `${bank.status!.lastSync ? `Synced ${ago(bank.status!.lastSync)}` : "Not synced yet"}${bank.blocked ? ` · ${bank.blocked}` : ""}`}
+              {bank.syncing ? "Syncing with SimpleFIN…" : bank.status!.lastSync ? `Synced ${ago(bank.status!.lastSync)}` : "Not synced yet"}
             </div>
           )}
         </div>
@@ -509,6 +509,7 @@ export function Transactions({ query }: { query: URLSearchParams }) {
           }}
         />
       )}
+      {bank.ready && <SyncQuota status={bank.status!} blocked={bank.blocked} />}
       {bank.ready && <SimplefinProblems errors={bank.status!.lastErrors} />}
       <div class="search">
         <Icon.search />

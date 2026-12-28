@@ -35,6 +35,7 @@ export const Icon = {
   filter: () => <svg viewBox="0 0 24 24" {...P}><path d="M4 6h16M7 12h10M10 18h4" /></svg>,
   undo: () => <svg viewBox="0 0 24 24" {...P}><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>,
   refresh: () => <svg viewBox="0 0 24 24" {...P}><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8M4 4v4h4M4 13a8 8 0 0 0 14.3 4.9L20 16M20 20v-4h-4" /></svg>,
+  info: () => <svg viewBox="0 0 24 24" {...P}><circle cx="12" cy="12" r="9" /><path d="M12 11v5.5M12 7.5h.01" /></svg>,
   plus: () => <svg viewBox="0 0 24 24" {...P} stroke-width="2.2"><path d="M12 5v14M5 12h14" /></svg>,
   logo: () => (
     <svg viewBox="0 0 32 32" width="28" height="28">

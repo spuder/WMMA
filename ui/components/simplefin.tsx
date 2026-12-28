@@ -13,7 +13,7 @@ export type SfStatus = {
   snapshotAt: string | null;
   accounts: SfAccount[];
   mappings: Record<string, SimplefinMapping>;
-  manualSync: { availableAt: string | null; reason: "cooldown" | "limit" | "paused" | null; requests24h: number };
+  manualSync: { availableAt: string | null; reason: "cooldown" | "limit" | "paused" | null; requests24h: number; limit: number };
   lastErrors: string[];
 };
 
@@ -66,6 +66,12 @@ export function useSimplefinSync(onSynced: () => void) {
   const done = useRef(onSynced);
   done.current = onSynced; // the page's filters may change while a sync runs
   useMinuteTick();
+  // A home-screen app resumes hours later without reloading, when the count and times are out of date.
+  useEffect(() => {
+    const on = () => document.visibilityState === "visible" && status.reload();
+    document.addEventListener("visibilitychange", on);
+    return () => document.removeEventListener("visibilitychange", on);
+  }, []);
   // Keep showing the last known state if one refresh of it fails.
   const last = useRef<SfStatus | null>(null);
   if (status.data) last.current = status.data;
@@ -89,6 +95,32 @@ export function useSimplefinSync(onSynced: () => void) {
     }
   };
   return { status: s, ready: Boolean(s?.configured && Object.values(s.mappings).some((m) => !m.skip)), syncing, blocked, sync };
+}
+
+/** How many of today's syncs are left, what is holding the next one back, and why there is a limit. */
+export function SyncQuota({ status, blocked }: { status: SfStatus; blocked: string | null }) {
+  const [open, setOpen] = useState(false);
+  const { requests24h, limit } = status.manualSync;
+  const left = Math.max(0, limit - requests24h);
+  return (
+    <div class="sync-quota small">
+      <div class="sync-left">
+        <span><strong class="num">{left} of {limit}</strong> daily syncs remaining</span>
+        {blocked && <span class="muted">{blocked}</span>}
+      </div>
+      <button class="btn ghost" onClick={() => setOpen(true)} aria-label="Why is there a sync limit?">
+        <span class="tiny-ico"><Icon.info /></span>
+      </button>
+      <Sheet open={open} onClose={() => setOpen(false)} title="Why is there a limit?">
+        <div class="stack sync-why">
+          <p><strong>The daily limit comes from SimpleFIN, not WMMA.</strong> SimpleFIN is the service that connects to your banks. It allows about 24 requests a day and can disconnect apps that keep going over.</p>
+          <p>WMMA stops at {limit} to stay safely under that, and waits 15 minutes between syncs. Automatic syncs always run.</p>
+          <p>You've used <strong>{requests24h}</strong> in the last 24 hours. That includes automatic syncs, failed ones and account list refreshes. Each one comes back 24 hours after it was used.</p>
+          <p class="muted">Syncing more often rarely finds more: SimpleFIN gets new transactions from your bank about once a day.</p>
+        </div>
+      </Sheet>
+    </div>
+  );
 }
 
 /** What SimpleFIN reported last time, in its own words, until a request comes back clean. */

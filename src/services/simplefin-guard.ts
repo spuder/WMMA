@@ -33,7 +33,10 @@ export interface ManualSync {
   /** When a manual sync is next allowed (null: now). */
   availableAt: string | null;
   reason: SyncBlockReason | null;
+  /** Requests of every kind in the last 24 hours, from WMMA's own log: SimpleFIN has no way to ask. */
   requests24h: number;
+  /** How many of those WMMA allows before manual syncs stop. */
+  limit: number;
 }
 
 function readGuard(ctx: ServiceContext, now: number): GuardState {
@@ -128,7 +131,7 @@ export function simplefinGuardStatus(ctx: ServiceContext): { manualSync: ManualS
   const s = readGuard(ctx, now);
   const block = blockedUntil(s, "sync", now);
   return {
-    manualSync: { availableAt: block ? new Date(block.until).toISOString() : null, reason: block?.reason ?? null, requests24h: s.requests.length },
+    manualSync: { availableAt: block ? new Date(block.until).toISOString() : null, reason: block?.reason ?? null, requests24h: s.requests.length, limit: MAX_REQUESTS_24H },
     lastErrors: s.errors,
   };
 }

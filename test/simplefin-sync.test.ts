@@ -52,7 +52,7 @@ describe("request budget", () => {
   test("the cooldown ends after 15 minutes", async () => {
     const from = Date.now() - 15 * MIN - 1000;
     setGuard(ctx, { requests: [from], cooldownFrom: from });
-    expect(simplefinGuardStatus(ctx).manualSync).toEqual({ availableAt: null, reason: null, requests24h: 1 });
+    expect(simplefinGuardStatus(ctx).manualSync).toEqual({ availableAt: null, reason: null, requests24h: 1, limit: 12 });
     await guardedRequest(ctx, "sync", send);
     expect(sent).toBe(1);
   });
@@ -117,7 +117,7 @@ describe("request budget", () => {
   test("an unreadable or future-dated log doesn't lock anyone out", () => {
     const future = Date.now() + 48 * HOUR;
     setGuard(ctx, { requests: Array(20).fill(future), cooldownFrom: future, pausedUntil: future });
-    expect(simplefinGuardStatus(ctx).manualSync).toEqual({ availableAt: null, reason: null, requests24h: 0 });
+    expect(simplefinGuardStatus(ctx).manualSync).toEqual({ availableAt: null, reason: null, requests24h: 0, limit: 12 });
     ctx.db.query("UPDATE settings SET value = 'nope' WHERE key = ?").run(SIMPLEFIN_GUARD);
     expect(simplefinGuardStatus(ctx).manualSync.reason).toBeNull();
   });
@@ -209,7 +209,7 @@ describe.skipIf(!hledgerWebBin)("POST /sync/simplefin", () => {
 
   test("the account list counts toward the limit but not the cooldown", async () => {
     await previewSimplefinAccounts(ctx);
-    expect((await call("GET", "/simplefin/status")).json.manualSync).toEqual({ availableAt: null, reason: null, requests24h: 1 });
+    expect((await call("GET", "/simplefin/status")).json.manualSync).toEqual({ availableAt: null, reason: null, requests24h: 1, limit: 12 });
   });
 
   test("bank warnings come back with the result and stay in the status without pausing", async () => {

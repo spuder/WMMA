@@ -106,7 +106,8 @@ imported.
 
 SimpleFIN allows about 24 requests a day and disables connections that keep going
 over. WMMA therefore allows one manual sync every 15 minutes and stops manual
-requests at 12 in 24 hours, counting scheduled syncs. If SimpleFIN warns about too
+requests at 12 in 24 hours, counting scheduled syncs. **Activity** shows how many
+are left, from WMMA's own log (SimpleFIN doesn't report usage). If SimpleFIN warns about too
 many requests, manual syncs pause for 24 hours. Scheduled syncs always run, so keep
 `SIMPLEFIN_SYNC_CRON` well under 24 runs a day.
 

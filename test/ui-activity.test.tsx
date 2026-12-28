@@ -66,7 +66,7 @@ const mount = async () => {
   // Touch listeners attach in an effect, after the page is painted.
   if ((navigator as any).standalone) await until(() => document.documentElement.style.overscrollBehaviorY === "contain");
 };
-const blocked = (reason: string, ms: number) => ({ availableAt: new Date(Date.now() + ms).toISOString(), reason, requests24h: 1 });
+const blocked = (reason: string, ms: number) => ({ availableAt: new Date(Date.now() + ms).toISOString(), reason, requests24h: 1, limit: 12 });
 
 beforeEach(() => {
   status = {
@@ -76,7 +76,7 @@ beforeEach(() => {
     snapshotAt: null,
     accounts: [],
     mappings: { "sf-1": { entity: "personal" } },
-    manualSync: { availableAt: null, reason: null, requests24h: 1 },
+    manualSync: { availableAt: null, reason: null, requests24h: 1, limit: 12 },
     lastErrors: [],
   };
   sync = () => ok({});
@@ -101,6 +101,22 @@ describe("Activity sync button", () => {
     expect(text()).toContain("Synced just now");
     expect(button()!.disabled).toBe(true);
     expect(syncs).toBe(1);
+  });
+
+  test("shows how many syncs are left and explains whose limit it is", async () => {
+    status.manualSync.requests24h = 2;
+    await mount();
+    expect(text()).toContain("10 of 12 daily syncs remaining");
+    (document.querySelector('[aria-label="Why is there a sync limit?"]') as HTMLElement).click();
+    await until(() => document.querySelector(".sheet") !== null);
+    expect(document.querySelector(".sheet")!.textContent).toContain("The daily limit comes from SimpleFIN, not WMMA.");
+    expect(document.querySelector(".sheet")!.textContent).toContain("You've used 2 in the last 24 hours.");
+    (document.querySelector('.sheet [aria-label="Close"]') as HTMLElement).click();
+    await until(() => document.querySelector(".sheet") === null);
+    // Scheduled syncs can go past the limit; the count stops at zero. Coming back to the app refreshes it.
+    status = { ...status, manualSync: { ...blocked("limit", 30 * 60_000), requests24h: 14 } };
+    document.dispatchEvent(new Event("visibilitychange"));
+    await until(() => text().includes("0 of 12 daily syncs remaining"));
   });
 
   test("nothing new explains the daily refresh", async () => {
