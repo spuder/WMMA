@@ -29,6 +29,7 @@ import {
 } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
 import { categorize, type CategorizeSummary } from "./categorize";
+import { absorbIntoOpeningBalances } from "./opening-balances";
 
 export interface AccountAssignment {
   entity?: string;
@@ -219,6 +220,8 @@ async function importDataset(
     const bySlug = new Map<string, typeof fresh>();
     for (const c of fresh) bySlug.set(c.slug, [...(bySlug.get(c.slug) ?? []), c]);
     for (const [slug, list] of bySlug) await ctx.store.appendTransactions(slug, list.map((c) => c.txn));
+
+    await absorbIntoOpeningBalances(ctx, actor, "ynab", fresh.map((c) => c.txn));
 
     const insertMapping = ctx.db.query("INSERT OR IGNORE INTO mappings (source, source_category, target_account) VALUES ('ynab', ?, ?)");
     ctx.db.transaction(() => {

@@ -8,7 +8,7 @@ import { join, resolve, sep } from "node:path";
 import * as M from "../money";
 import type { Money } from "../money";
 import { parseBudgets, renderBudgets, validateChange, type BudgetChange } from "./budgets";
-import { formatAccountDirective, formatTags, formatTransaction, parseTagComment, validateAccount, validateDate, validateTags, type AccountType, type Tags, type Transaction } from "./format";
+import { formatAccountDirective, formatTags, formatTransaction, parseTagComment, postingLines, validateAccount, validateDate, validatePostings, validateTags, type AccountType, type Posting, type Tags, type Transaction } from "./format";
 
 export const IMPORT_SOURCES = ["ynab", "qfx", "csv", "simplefin", "reihub"] as const;
 
@@ -181,11 +181,14 @@ export class JournalStore {
       note?: string | null;
       /** Replace the posting to `from` with several postings (a split). */
       replacePosting?: { from: string; to: Array<{ account: string; amount: Money; tags?: Tags }> };
+      /** Replace every posting (they must balance). */
+      postings?: readonly Posting[];
     },
   ): Promise<void> {
     const path = resolve(file);
     if (!path.startsWith(resolve(this.paths.journals) + sep)) throw new Error(`refusing to edit a file outside the journals folder: ${file}`);
     if (update.date) validateDate(update.date);
+    if (update.postings) validatePostings(update.postings);
     return this.#serial(async () => {
       const lines = (await readFile(path, "utf8")).split("\n");
       const idx = lines.findIndex((l) => /^\d{4}-\d{2}-\d{2} /.test(l) && new RegExp(`[;,] ?wmma_id:${wmmaId.replace(/[^A-Za-z0-9_-]/g, "")}(,|$)`).test(l));
@@ -204,6 +207,11 @@ export class JournalStore {
         rest = ` ${m[1] ?? ""}${payee}${update.note ? ` | ${update.note}` : ""}`;
       }
       lines[idx] = `${update.date ?? head.slice(0, 10)}${rest}  ; ${formatTags(tags)}`;
+      if (update.postings) {
+        let end = idx + 1;
+        while (end < lines.length && lines[end]!.startsWith("    ")) end++;
+        lines.splice(idx + 1, end - idx - 1, ...postingLines(update.postings));
+      }
       if (update.replacePosting) {
         const { from, to } = update.replacePosting;
         let at = -1;

@@ -76,6 +76,7 @@ Rejected: Go, Rust (runner-up), Bend 2, Beancount, n8n for core logic, Supabase.
 | Table | Key columns |
 | --- | --- |
 | `entities` | slug, name, type (`personal`, `schedule_c`, `s_corp_1120s`, `partnership_1065`, `schedule_e`), status (`active`, `archived`) |
+| `simplefin_syncs`, `opening_balances` | last complete sync per SimpleFIN account; accounts whose opening balance is settled |
 | `accounts` | slug, name, hledger_account, kind (`bank`, `credit`, `investment`, `vehicle`, `real_estate`, `other_asset`, `loan`), default_entity, simplefin_id, status |
 | `mappings` | source, source_category, target_account |
 | `rules` | id, match (payee pattern, amount range, account), target_account, entity_override, created_from (`swipe`, `manual`), hit_count |
@@ -177,6 +178,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | GET | `/import-runs` | history and results |
 | GET/PUT | `/budgets` | monthly amounts per category and entity |
 | POST | `/valuations` | asset value as of a date |
+| POST | `/accounts/:slug/opening-balance` | set or correct a SimpleFIN account's opening balance so it matches the last reported balance |
 | GET | `/reports/pnl` | P&L by entity and date range |
 | GET | `/reports/cashflow` | income → expense flows (Sankey-ready nodes/links) |
 | GET | `/reports/budget` | budget vs. actual with rollover |
@@ -267,7 +269,11 @@ Raised during spec review. Resolve before the milestone noted.
 - **M2 — CLI.** `wmma import ...` inside the container calls the local REST API, so the server stays the only journal writer.
 - **M3 — bank imports don't fuzzy-match YNAB imports against bank data in reverse.** YNAB history is expected to be imported first; QFX/CSV/SimpleFIN records then merge into matching YNAB entries. A YNAB import run after bank data only de-duplicates by YNAB id.
 - **M3 — transfers seen only through bank feeds** (e.g. a card payment appearing in both the checking and the card feed) land as two uncategorised entries; turning them into one transfer is categorisation work (M4).
-- **M3 — SimpleFIN** syncs from 14 days before the last sync (first sync: 90 days back), excludes pending transactions, and records reported balances in `balance_snapshots`. Schedule: `SIMPLEFIN_SYNC_CRON` (default `0 6 * * *`, in `WMMA_TZ`).
+- **M3 — SimpleFIN** syncs from 14 days before the last sync, excludes pending transactions, and records reported balances in `balance_snapshots`. An account's first sync asks for 90 days (the bridge's limit), tracked per account in `simplefin_syncs`, so an account switched on later, or that was off or failing for a while, triggers a second request reaching back as far as it needs. Schedule: `SIMPLEFIN_SYNC_CRON` (default `0 6 * * *`, in `WMMA_TZ`).
+- **M3 — opening balances (SimpleFIN).** The first complete sync of an account posts one entry (`kind:opening`) against `Equity:OpeningBalances`: the reported balance minus the postings dated up to that balance, dated the day before the first transaction (or the start of the window if there are none). It is settled once per account (`opening_balances`), so later mismatches are reported, never absorbed.
+  - Accounts synced before this existed are caught up on their next sync if everything in them came from SimpleFIN. With statements, YNAB or manual entries mixed in, a difference may be an error, so it is only reported; `POST /accounts/:slug/opening-balance` sets it on request. Never set automatically or on request: accounts with a starting balance, with valuations, or with unresolved possible duplicates. An account SimpleFIN reports an error for waits for a clean sync.
+  - Older history imported later is taken back out of the opening balance: anything dated before the first transaction it was worked out from, and QFX/CSV/REI Hub rows dated before the reported balance.
+  - Pending: SimpleFIN defines `balance` as the balance at `balance-date` and `available-balance` as what can be spent; WMMA uses `balance` and doesn't request pending items. Whether a bank counts holds in `balance` isn't stated in the protocol. If one does, the opening balance is off by what was pending that day; running the request above once it has posted corrects it.
 - **M4 — categories Jev may pick** are the Income/Expenses accounts the transaction's entity already uses (all such accounts if it uses fewer than two), most-used first, capped at Jev's 255-option limit; outflows are offered Expenses only, inflows Income and Expenses. Entity templates (M5) will widen this.
 - **M4 — rule matching**: manual rules before learned ones, oldest first. A learned (swipe) rule matches the normalised payee (`payeeKey`: lower-case, digits and punctuation removed, so "GROCER #12" and "GROCER #13" are the same payee). When the 3rd accept creates a rule, it is also applied to that payee's other pending queue items.
 - **M4 — Jev resilience**: after 3 consecutive Jev failures in one run the rest of the batch goes straight to the queue (reason recorded) instead of waiting on timeouts.

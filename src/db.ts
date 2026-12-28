@@ -153,6 +153,18 @@ const MIGRATIONS: string[] = [
    );`,
   // What a swipe changed (JSON), so POST /review/:id/undo can put it back.
   `ALTER TABLE review_queue ADD COLUMN undo TEXT;`,
+  // SimpleFIN: when each bank account was last synced in full (no row: never, so ask for the whole
+  // 90 days), and the accounts whose opening balance is settled (see services/opening-balances.ts).
+  `CREATE TABLE simplefin_syncs (
+     simplefin_id TEXT PRIMARY KEY,
+     last_sync    TEXT NOT NULL
+   );
+   CREATE TABLE opening_balances (
+     account_slug TEXT PRIMARY KEY REFERENCES accounts(slug),
+     covers_to    TEXT NOT NULL,
+     as_of        TEXT NOT NULL,
+     updated      TEXT NOT NULL
+   );`,
 ];
 
 export function openDb(path: string): Database {

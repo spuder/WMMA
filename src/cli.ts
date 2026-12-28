@@ -25,6 +25,7 @@ const USAGE = `usage:
   wmma budget set <entity> <Expenses:...> <YYYY-MM> <amount>
   wmma transfer <from-slug> <to-slug> <amount> <YYYY-MM-DD> [memo]
   wmma valuation <account-slug> <YYYY-MM-DD> <value>
+  wmma opening-balance <account-slug>    match SimpleFIN's last reported balance
   wmma report pnl [--entity SLUG] --from YYYY-MM-DD --to YYYY-MM-DD
   wmma report budget --entity SLUG --month YYYY-MM
   wmma import-runs
@@ -157,6 +158,8 @@ export async function runCli(cmd: string, argv: string[]): Promise<number> {
     } else if (cmd === "valuation" && positionals.length === 3) {
       const [account, date, value] = positionals;
       res = await fetch(`${base}/valuations`, { method: "POST", headers, body: JSON.stringify({ account, date, value }) });
+    } else if (cmd === "opening-balance" && positionals.length === 1) {
+      res = await fetch(`${base}/accounts/${encodeURIComponent(positionals[0]!)}/opening-balance`, { method: "POST", headers });
     } else if (cmd === "report" && positionals[0] === "pnl") {
       const q = new URLSearchParams({ from: values.from ?? "", to: values.to ?? "", ...(values.entity ? { entity: values.entity } : {}) });
       res = await fetch(`${base}/reports/pnl?${q}`, { headers });
