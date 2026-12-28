@@ -673,16 +673,23 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 }
 @keyframes quest-flow { to { background-position: -200% 0; } }
 
-.milestones { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+/* The padding leaves room for the pills' tap areas, which overflow would clip. */
+.milestones { flex: 1; min-width: 0; display: flex; gap: 5px; margin: -9px 0; padding: 9px 0; overflow-x: auto; scrollbar-width: none; }
 .milestones::-webkit-scrollbar { display: none; }
 .ms {
-  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px;
+  position: relative; display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; font-family: inherit; cursor: pointer; padding: 0 8px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 11.5px; font-weight: 700; white-space: nowrap;
 }
+.ms::after { content: ""; position: absolute; inset: -9px -3px; } /* finger-sized tap area */
+.ms:disabled { cursor: default; }
+.ms:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ms-emoji { font-size: 12px; line-height: 1; filter: grayscale(1); opacity: 0.55; }
 .ms-now { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .ms-now .ms-emoji { filter: none; opacity: 1; }
 .ms-now .ms-label { color: var(--ink); }
+.ms-later { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+.ms-later .ms-emoji { filter: none; opacity: 1; }
+.ms-picked { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
 .ms-cleared { border-color: transparent; background: color-mix(in srgb, var(--in) 14%, transparent); color: var(--in); animation: chip-pop 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.7); }
 .ms-cleared .ms-emoji { filter: none; opacity: 1; }
 @keyframes chip-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
