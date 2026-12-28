@@ -682,6 +682,36 @@ function noSuggestionHint(reason: string | null, jevConfigured: boolean | undefi
   return "No suggestion yet.";
 }
 
+/** The note, in a box that grows with the text so all of it shows. It stays one paragraph: Enter saves. */
+function NoteField({ note, onSave }: { note: string | null | undefined; onSave: (note: string) => void }) {
+  const [draft, setDraft] = useState(note ?? "");
+  return (
+    // CSS sizes the box from a hidden copy of the text (data-text), so it also re-wraps when the width changes.
+    <div class="review-note-box" data-text={draft}>
+      <textarea
+        class="review-note"
+        rows={1}
+        aria-label="Note"
+        placeholder={note === undefined ? "Loading…" : "Add a note"}
+        value={draft}
+        disabled={note === undefined}
+        onPointerDown={(e) => e.stopPropagation()}
+        onInput={(e) => setDraft((e.target as HTMLTextAreaElement).value)}
+        onKeyDown={(e) => {
+          if (e.key !== "Enter" || e.isComposing) return;
+          e.preventDefault();
+          (e.target as HTMLTextAreaElement).blur();
+        }}
+        onBlur={(e) => {
+          const text = (e.target as HTMLTextAreaElement).value;
+          // Only an edit is saved; pasted line breaks become spaces.
+          if (text !== (note ?? "")) onSave(text.replace(/\s*[\r\n]+\s*/g, " "));
+        }}
+      />
+    </div>
+  );
+}
+
 function CardBody({
   item,
   entityName,
@@ -736,25 +766,16 @@ function CardBody({
             <button class="review-entity" onPointerDown={(e) => e.stopPropagation()} onClick={onEditEntity}>
               {(() => {
                 const entity = entities.find((x) => x.slug === item.entity);
-                return <><span class="business-icon compact" style={item.entity ? businessStyle(item.entity, entity?.color) : {}}>{entity?.type === "personal" ? "👤" : <Icon.folder />}</span>{entityName(item.entity)}<Icon.chevron /></>;
+                return <><span class="business-icon compact" style={item.entity ? businessStyle(item.entity, entity?.color) : {}}>{entity?.type === "personal" ? "👤" : <Icon.folder />}</span><span class="review-entity-name">{entityName(item.entity)}</span><Icon.chevron /></>;
               })()}
             </button>
           )}
         </dd>
         {onSaveNote && (
           <>
-            <dt>Note</dt>
-            <dd>
-              <input
-                key={`${item.wmma_id}:${note ?? ""}`}
-                class="review-note"
-                placeholder={note === undefined ? "Loading…" : "Add a note"}
-                defaultValue={note ?? ""}
-                disabled={note === undefined}
-                onPointerDown={(e) => e.stopPropagation()}
-                onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
-                onBlur={(e) => onSaveNote((e.target as HTMLInputElement).value)}
-              />
+            <dt class="fact-note">Note</dt>
+            <dd class="fact-note">
+              <NoteField key={`${item.wmma_id}:${note ?? ""}`} note={note} onSave={onSaveNote} />
             </dd>
           </>
         )}
