@@ -129,7 +129,7 @@ describe("swipe review on a phone", () => {
     await until(() => top().includes("GROCER #14"));
     expect(posts.length).toBe(0);
     expect($(".sheet")).toBeNull();
-    expect($(".later-toggle")!.textContent).toBe("⏳ 1 later");
+    expect($(".ms-later")!.textContent).toBe("⏳Later1");
     expect(JSON.parse(localStorage.getItem("wmma.review.later")!)).toEqual(["W5"]);
 
     // 2. Swipe right: accept Jev's pick.
@@ -373,18 +373,18 @@ describe("milestones and cards saved for later", () => {
 
   test("the saved cards can be reviewed at any time, then the deck carries on", async () => {
     await start([item("Q1", 40), item("Q2", 50), item("Q3", 60), item("Y1", 101)]);
-    expect($(".later-toggle")).toBeNull();
+    expect($(".ms-later")).toBeNull();
     await defer("Q1");
     await defer("Q2");
     const toggle = async () => {
       await ready();
-      ($(".later-toggle") as HTMLButtonElement).click();
+      ($(".ms-later") as HTMLButtonElement).click();
     };
     expect(top()).toContain("SHOP Q3");
     await toggle();
     await until(() => top().includes("SHOP Q1"));
     expect(title()).toBe("2 saved for later");
-    expect($(".later-toggle")!.getAttribute("aria-label")).toBe("Back to This quarter");
+    expect($(".ms-later")!.getAttribute("aria-pressed")).toBe("true");
 
     // Still undecided: on to the next saved card, not the rest of the deck.
     await defer("Q1");
@@ -400,7 +400,7 @@ describe("milestones and cards saved for later", () => {
     expect(title()).toBe("1 saved for later");
     await accept("Q1");
     await until(() => top().includes("SHOP Q3"));
-    expect($(".later-toggle")).toBeNull();
+    expect($(".ms-later")).toBeNull();
     expect([title(), bar()]).toEqual(["1 to clear · This quarter", "2/3"]);
 
     // Undo returns to the saved card it takes back.
@@ -413,5 +413,51 @@ describe("milestones and cards saved for later", () => {
     await defer("Q3");
     expect(top()).toContain("SHOP Y1");
     expect(title()).toBe("1 to clear · This year");
+  }, 15000);
+
+  test("a pill reviews only its own window, then the deck carries on", async () => {
+    await start([item("T1", 0), item("Q1", 40), item("Q2", 50), item("Y1", 101), item("Y2", 120), item("A1", 500)]);
+    const pill = (label: string) => [...document.querySelectorAll(".milestones .ms")].find((b) => b.getAttribute("aria-label")!.startsWith(label + ":")) as HTMLButtonElement;
+    const pick = async (label: string) => {
+      await ready();
+      pill(label).click();
+      await new Promise((r) => setTimeout(r, 50));
+    };
+    expect(title()).toBe("1 to clear · Today");
+
+    // "This year" opens on what the shorter pills don't cover, and the header follows.
+    await pick("This year");
+    expect(top()).toContain("SHOP Y1");
+    expect([title(), bar()]).toEqual(["5 to clear · This year", "0/5"]);
+    expect(pill("This year").getAttribute("aria-pressed")).toBe("true");
+    await accept("Y1");
+    expect([title(), bar()]).toEqual(["4 to clear · This year", "1/5"]);
+
+    // Tapping it again, or "Everything", goes back to the whole deck.
+    await pick("This year");
+    expect(top()).toContain("SHOP T1");
+    await pick("This quarter");
+    expect(top()).toContain("SHOP Q1");
+    await pick("Everything");
+    expect(top()).toContain("SHOP T1");
+    expect(title()).toBe("1 to clear · Today");
+
+    // A saved card leaves the window; its newer cards follow, but nothing older.
+    await pick("This quarter");
+    await defer("Q1");
+    await accept("Q2");
+    expect(top()).toContain("SHOP T1");
+    expect(title()).toBe("1 to clear · This quarter");
+    await accept("T1");
+    await until(() => party().includes("This quarter cleared!"));
+    expect(top()).toContain("SHOP Y2");
+    expect(title()).toBe("1 to clear · This year");
+    expect(pill("This quarter").disabled).toBe(true);
+
+    // Undo returns to the pill the card was sorted under.
+    await ready();
+    ($(".round.undo") as HTMLButtonElement).click();
+    await until(() => top().includes("SHOP T1"));
+    expect(pill("This quarter").getAttribute("aria-pressed")).toBe("true");
   }, 15000);
 });
