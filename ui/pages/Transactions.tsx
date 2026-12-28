@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, catLabel, dayLabel, leaf, money, rangeLabel, useApi } from "../api";
 import { Avatar, CategoryPicker, CatName, CellMenu, ErrorBox, Icon, Loading, MenuOption, Sheet, toast } from "../components/ui";
 import { businessStyle, EntitySwitcher, go, transactionEntity, useApp, type Entity } from "../app";
+import { ago, PullToSync, SimplefinProblems, useSimplefinSync } from "../components/simplefin";
 import { loadLogos, retryLogo, usePayeeLogo } from "../logos";
 
 export interface Txn {
@@ -450,6 +451,11 @@ export function Transactions({ query }: { query: URLSearchParams }) {
   };
   useEffect(() => load(0), [debounced, entity, accountFilter, from, to]);
 
+  const bank = useSimplefinSync(() => {
+    load(0);
+    refreshReview();
+  });
+
   /** Build a route that keeps the search and account filter. */
   const route = (extra: Record<string, string | null> = {}) => {
     const q = new URLSearchParams();
@@ -477,9 +483,33 @@ export function Transactions({ query }: { query: URLSearchParams }) {
   return (
     <div class="stack">
       <div class="topbar">
-        <h1>Activity</h1>
-        <EntitySwitcher />
+        <div class="sync-title">
+          <h1>Activity</h1>
+          {bank.ready && (
+            <div class="muted tiny" aria-live="polite">
+              {bank.syncing ? "Syncing with SimpleFIN…" : `${bank.status!.lastSync ? `Synced ${ago(bank.status!.lastSync)}` : "Not synced yet"}${bank.blocked ? ` · ${bank.blocked}` : ""}`}
+            </div>
+          )}
+        </div>
+        <div class="row sync-actions">
+          {bank.ready && (
+            <button class="btn sync-btn" disabled={bank.syncing || bank.blocked !== null} onClick={bank.sync} aria-label="Sync now" title={bank.blocked ?? "Get the latest transactions from SimpleFIN"}>
+              <span class={`tiny-ico${bank.syncing ? " spin" : ""}`}><Icon.refresh /></span>
+            </button>
+          )}
+          <EntitySwitcher />
+        </div>
       </div>
+      {bank.ready && (
+        <PullToSync
+          busy={bank.syncing}
+          onPull={() => {
+            if (bank.blocked) load(0); // no sync yet, but still show what WMMA has now
+            bank.sync();
+          }}
+        />
+      )}
+      {bank.ready && <SimplefinProblems errors={bank.status!.lastErrors} />}
       <div class="search">
         <Icon.search />
         <input class="input" type="search" placeholder="Search payee, memo, category" value={text} onInput={(e) => setText((e.target as HTMLInputElement).value)} />

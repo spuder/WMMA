@@ -91,11 +91,24 @@ and select **Connect SimpleFIN**. WMMA claims it once and stores the resulting
 Access URL encrypted; it does not display or log the Access URL.
 No server environment variables are needed. WMMA stores the claimed Access URL
 encrypted using a generated key in a separate persistent Docker volume. After
-connecting, open **Imports** and select **Sync SimpleFIN now**. New bank accounts
-are created automatically on the first sync; review them under **Accounts**.
+connecting, open **Imports**, switch on the accounts to sync and select **Sync
+now**. New bank accounts are created automatically on the first sync; review them
+under **Accounts**.
 Back up the `wmma-secret-key` volume along with `wmma-data`; the encrypted
 credentials cannot be recovered without it. `WMMA_SECRET_KEY` remains available
 only to migrate secrets from older deployments.
+
+WMMA syncs daily. To sync sooner, use the ↻ button on **Activity** (or pull down,
+when WMMA runs from your home screen), **Sync now** on **Imports**, or `wmma sync
+simplefin`. This fetches what SimpleFIN holds right now. It can't make SimpleFIN
+check your bank, which happens about once a day, and pending transactions are not
+imported.
+
+SimpleFIN allows about 24 requests a day and disables connections that keep going
+over. WMMA therefore allows one manual sync every 15 minutes and stops manual
+requests at 12 in 24 hours, counting scheduled syncs. If SimpleFIN warns about too
+many requests, manual syncs pause for 24 hours. Scheduled syncs always run, so keep
+`SIMPLEFIN_SYNC_CRON` well under 24 runs a day.
 
 ## Web UI
 
@@ -260,7 +273,7 @@ The same `compose.yaml` works as a [Dockhand](https://github.com/Finsys/dockhand
 | `WMMA_TZ` | timezone, default `UTC` |
 | `WMMA_DATA_DIR` | default `/data` |
 | `YNAB_TOKEN` | YNAB personal access token (for `import ynab-api`) |
-| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 6 * * *`); connect accounts in Settings |
+| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 6 * * *`); connect accounts in Settings. Scheduled syncs count toward the 12 requests a day that manual syncs may reach |
 | `JEV_API_KEY` | Jev (TypeSafe) API key; optional `JEV_BASE_URL`, `JEV_MODEL`, `JEV_TIMEOUT_MS` (per request, default 30000) |
 | `WMMA_SECRET_KEY` | Optional legacy migration key; new deployments generate a key in the persistent `wmma-secret-key` volume |
 

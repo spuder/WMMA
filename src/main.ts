@@ -126,7 +126,7 @@ async function serve(): Promise<void> {
     }
     if (simplefinUrl && accountsConfigured) {
       try {
-        const r = await syncSimplefin(ctx, "system:scheduler");
+        const r = await syncSimplefin(ctx, "system:scheduler", { scheduled: true });
         console.log(`SimpleFIN sync: +${r.added} new, ${r.merged} merged, ${r.skippedDuplicates} duplicates, ${r.needsReview} to review`);
         if (r.added > 0 && fetchEnabled(ctx)) {
           prefetchLogos(ctx)

@@ -27,6 +27,7 @@ import {
   type AccountRow,
 } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
+import { clearSyncCooldown, guardedRequest, simplefinGuardStatus, type ManualSync } from "./simplefin-guard";
 import { allRefs, applyMatch, parseAltIds, planMatches, refKey, type ExistingEntry, type IncomingRecord } from "./dedup";
 import { runCategorization, serial, storeRaw } from "./imports";
 import type { CategorizeSummary } from "./categorize";
@@ -361,7 +362,8 @@ const SIMPLEFIN_LAST_SYNC = "simplefin.last_sync";
 export function syncSimplefin(
   ctx: ServiceContext,
   actor: string,
-  opts: BankImportOptions & { startDate?: string; fetch?: typeof fetch } = {},
+  /** `scheduled` marks the cron's own run, which the manual-sync limits never block. */
+  opts: BankImportOptions & { startDate?: string; fetch?: typeof fetch; scheduled?: boolean } = {},
 ): Promise<BankImportResult> {
   return serial(async () => {
     const url = (await ctx.secrets?.get("simplefin_access_url")) ?? null;
@@ -372,8 +374,13 @@ export function syncSimplefin(
       ? new Date(`${opts.startDate}T00:00:00Z`)
       : new Date((last ? Date.parse(last) : Date.now() - 76 * 86_400_000) - 14 * 86_400_000);
     if (Number.isNaN(start.getTime())) throw new ServiceError("startDate must be YYYY-MM-DD");
+    const saved = savedSimplefinMappings(ctx);
+    // Don't spend a request when no account could be imported anyway.
+    if (saved && !opts.accounts && !Object.values(saved).some((m) => !m.skip)) throw new ServiceError("Select at least one SimpleFIN account to sync", 422);
     const syncedAt = nowIso();
-    const set = await fetchAccounts(url, { startDate: start, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    const set = await guardedRequest(ctx, opts.scheduled ? "scheduled" : "sync", () =>
+      fetchAccounts(url, { startDate: start, ...(opts.fetch ? { fetch: opts.fetch } : {}) }),
+    );
     const all = normaliseSimplefin(set, ctx.config.tz);
     saveSimplefinSnapshot(ctx, all, syncedAt);
     const assignments = mergeSimplefinAssignments(all, savedSimplefinMappings(ctx), opts.accounts);
@@ -416,11 +423,10 @@ function mergeSimplefinAssignments(
   return merged;
 }
 
-export async function previewSimplefinAccounts(ctx: ServiceContext): Promise<Array<{ id: string; name: string; kindHint: AccountKind | null; balance: string; asOf: string; linkedAccountSlug: string | null }>> {
+export async function previewSimplefinAccounts(ctx: ServiceContext, opts: { fetch?: typeof fetch } = {}): Promise<Array<{ id: string; name: string; kindHint: AccountKind | null; balance: string; asOf: string; linkedAccountSlug: string | null }>> {
   const url = (await ctx.secrets?.get("simplefin_access_url")) ?? null;
   if (!url) throw new ServiceError("Connect SimpleFIN in Settings before choosing accounts", 422);
-  const startDate = new Date();
-  const set = await fetchAccounts(url, { startDate });
+  const set = await serial(() => guardedRequest(ctx, "accounts", () => fetchAccounts(url, { startDate: new Date(), ...(opts.fetch ? { fetch: opts.fetch } : {}) })));
   const all = normaliseSimplefin(set, ctx.config.tz);
   saveSimplefinSnapshot(ctx, all, nowIso());
   return all.map((a) => {
@@ -465,6 +471,10 @@ export interface SimplefinStatus {
   snapshotAt: string | null;
   accounts: Array<SimplefinSnapshotAccount & { linkedAccountSlug: string | null }>;
   mappings: Record<string, BankAccountAssignment>;
+  /** When someone may next ask for a sync, and what is holding it back. */
+  manualSync: ManualSync;
+  /** What SimpleFIN reported on the last request (empty when all was well). */
+  lastErrors: string[];
 }
 
 /** Everything the Imports page shows about SimpleFIN, read locally (no request to SimpleFIN). */
@@ -496,6 +506,7 @@ export async function simplefinStatus(ctx: ServiceContext): Promise<SimplefinSta
     snapshotAt: snapshot?.at ?? null,
     accounts: accounts.map((a) => ({ ...a, linkedAccountSlug: slugFor.get(a.id) ?? null })),
     mappings: savedSimplefinMappings(ctx) ?? {},
+    ...simplefinGuardStatus(ctx),
   };
 }
 
@@ -518,6 +529,7 @@ export async function saveSimplefinAccountMappings(ctx: ServiceContext, actor: s
   }
   const before = ctx.db.query("SELECT value FROM settings WHERE key = ?").get("simplefin.account_mappings") as { value: string } | null;
   ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run("simplefin.account_mappings", JSON.stringify(mappings));
+  clearSyncCooldown(ctx);
   // A profile chosen in the wizard for an already-linked account is an explicit
   // change: apply it now, audited, rather than silently on every sync.
   for (const [id, assignment] of entries) {

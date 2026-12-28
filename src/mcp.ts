@@ -168,7 +168,7 @@ export function buildMcpServer(ctx: ServiceContext, actor: string): McpServer {
     true,
     async (a) => (await recordTransfer(ctx, actor, { from: a.from, to: a.to, amount: a.amount, date: a.date, ...(a.memo ? { memo: a.memo } : {}) })) as unknown as Json,
   );
-  tool("run_simplefin_sync", "Pull new transactions from SimpleFIN now.", {}, true, async () => (await syncSimplefin(ctx, actor)) as unknown as Json);
+  tool("run_simplefin_sync", "Pull the transactions SimpleFIN currently holds (it updates from the banks about once a day). At most once every 15 minutes and 12 requests a day.", {}, true, async () => (await syncSimplefin(ctx, actor)) as unknown as Json);
 
   // ---- logos
   tool(

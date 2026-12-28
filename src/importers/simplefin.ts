@@ -94,14 +94,24 @@ export async function fetchAccounts(
 ): Promise<SimplefinAccountSet> {
   const { base, authorization } = parseAccessUrl(accessUrl);
   const qs = new URLSearchParams({ version: "2", "start-date": String(Math.floor(opts.startDate.getTime() / 1000)) });
-  const res = await (opts.fetch ?? fetch)(`${base}/accounts?${qs}`, {
-    headers: { Authorization: authorization, Accept: "application/json" },
-    signal: AbortSignal.timeout(120_000),
-  });
+  let res: Response;
+  try {
+    res = await (opts.fetch ?? fetch)(`${base}/accounts?${qs}`, {
+      headers: { Authorization: authorization, Accept: "application/json" },
+      signal: AbortSignal.timeout(120_000),
+    });
+  } catch {
+    throw new SimplefinError("Could not reach SimpleFIN Bridge", 502);
+  }
   if (res.status === 403) throw new SimplefinError("SimpleFIN rejected the credentials (access revoked or wrong URL)", 403);
   if (res.status === 402) throw new SimplefinError("SimpleFIN subscription payment required", 402);
+  if (res.status === 429) throw new SimplefinError("SimpleFIN says WMMA is asking too often", 429);
   if (!res.ok) throw new SimplefinError(`SimpleFIN /accounts: HTTP ${res.status}`, res.status);
-  return (await res.json()) as SimplefinAccountSet;
+  try {
+    return (await res.json()) as SimplefinAccountSet;
+  } catch {
+    throw new SimplefinError("SimpleFIN Bridge sent an unreadable response", 502);
+  }
 }
 
 /** Epoch seconds -> YYYY-MM-DD in the given IANA timezone. */
@@ -110,7 +120,9 @@ export function epochToDate(epoch: number, tz: string): string {
 }
 
 export function simplefinErrors(set: SimplefinAccountSet): string[] {
-  return [...(set.errlist ?? []).map((e) => `${e.code}: ${e.msg}`), ...(set.errors ?? [])];
+  const list = set.errlist ?? [];
+  // The deprecated `errors` may repeat what `errlist` already says.
+  return [...list.map((e) => `${e.code}: ${e.msg}`), ...(set.errors ?? []).filter((m) => !list.some((e) => e.msg === m))];
 }
 
 /** "www.examplebank.com" or "https://www.examplebank.com/" -> "examplebank.com". */
