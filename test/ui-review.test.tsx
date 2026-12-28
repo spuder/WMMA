@@ -4,7 +4,7 @@
  * with pointer (finger) drags and taps, and checks every item is resolved.
  */
 import { GlobalRegistrator } from "@happy-dom/global-registrator";
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 
 GlobalRegistrator.register({ width: 390, height: 844, url: "http://wmma.test/" });
 
@@ -84,30 +84,39 @@ function swipe(el: HTMLElement, dx: number) {
   el.dispatchEvent(new PointerEvent("pointerup", opts(200 + dx)));
 }
 
+let unmount = () => {};
+afterEach(() => unmount());
+function mount(reviewCount: number) {
+  const root = document.createElement("div");
+  document.body.appendChild(root);
+  render(
+    <App.Provider
+      value={{
+        entity: null,
+        setEntity: () => {},
+        entities: [{ slug: "personal", name: "Household", type: "personal", status: "active" }],
+        reviewCount,
+        refreshReview: () => void refreshes++,
+        categories: ["Expenses:Food:Dining", "Expenses:Food:Groceries", "Expenses:Shopping", "Income:Salary"],
+        reloadEntities: () => {},
+        userName: null,
+      }}
+    >
+      <Review />
+      <Toaster />
+    </App.Provider>,
+    root,
+  );
+  return () => {
+    render(null, root);
+    root.remove();
+  };
+}
+
 describe("swipe review on a phone", () => {
   test("the queue can be cleared entirely with swipes and taps", async () => {
-    const root = document.createElement("div");
-    document.body.appendChild(root);
-    render(
-      <App.Provider
-        value={{
-          entity: null,
-          setEntity: () => {},
-          entities: [{ slug: "personal", name: "Household", type: "personal", status: "active" }],
-          reviewCount: queue.length,
-          refreshReview: () => void refreshes++,
-          categories: ["Expenses:Food:Dining", "Expenses:Food:Groceries", "Expenses:Shopping", "Income:Salary"],
-          reloadEntities: () => {},
-          userName: null,
-        }}
-      >
-        <Review />
-        <Toaster />
-      </App.Provider>,
-      root,
-    );
-
     localStorage.removeItem("wmma.review.later");
+    unmount = mount(queue.length);
     await until(() => topCard() !== null);
     // Newest first; everything here is from March, so the current milestone is "This year".
     expect(top()).toContain("GROCER #15");
@@ -125,8 +134,8 @@ describe("swipe review on a phone", () => {
 
     // 2. Swipe right: accept Jev's pick.
     swipe(topCard()!, 180);
-    await until(() => posts.length === 1 && $(".quest-bar-label")!.textContent === "1/6");
-    expect($(".quest-left")!.textContent).toBe("5");
+    await until(() => posts.length === 1 && $(".quest-bar-label")!.textContent === "1/5"); // the saved card doesn't count here
+    expect($(".quest-left")!.textContent).toBe("4");
     expect(posts[0]).toEqual({ id: "W4", account: "Expenses:Food:Groceries" });
 
     // 3. A short drag springs back without doing anything.
@@ -218,7 +227,7 @@ describe("swipe review on a phone", () => {
     ($(".round.undo") as HTMLButtonElement).click();
     await until(() => top().includes("$50.00"));
     expect(undone).toEqual(["W0", "W1"]);
-    expect($(".quest-bar-label")!.textContent).toBe("3/6");
+    expect($(".quest-bar-label")!.textContent).toBe("3/5"); // W5 is saved for later again
     expect(JSON.parse(localStorage.getItem("wmma.review.later")!)).toEqual(["W5"]);
 
     // 9. ⌘Z / Ctrl+Z keep stepping back, through to the card set aside first.
@@ -244,5 +253,121 @@ describe("swipe review on a phone", () => {
     expect(undone).toEqual(["W0", "W1", "W2", "W3", "W4"]); // "later" never reached the server
     expect($(".quest-bar-label")!.textContent).toBe("0/6");
     expect(($(".round.undo") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("milestones and cards saved for later", () => {
+  const ago = (n: number) => {
+    const d = new Date();
+    d.setDate(d.getDate() - n);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  };
+  const item = (id: string, days: number): Item => ({
+    wmma_id: id, jev_choices: [{ account: "Expenses:Shopping", probability: 0.8 }], date: ago(days), payee: `SHOP ${id}`,
+    amount_cents: -1000, account: "Assets:Checking:Main", entity: "personal", reason: "low confidence",
+  });
+  /** Q* are only in "This quarter" (and wider), Y* only in "This year" (and wider). */
+  const start = async (items: Item[], later: string[] = []) => {
+    const suiteFetch = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const url = String(input);
+      if (/\/review\?/.test(url)) return Response.json({ items });
+      const undo = /\/review\/(\w+)\/undo$/.exec(url);
+      if (undo) return Response.json({ items: items.filter((i) => i.wmma_id === undo[1]), ruleRemoved: false });
+      if (/\/review\/\w+$/.test(url) && init?.method === "POST") return Response.json({ ruleCreated: null, autoResolved: [] });
+      return Response.json({ error: "unexpected " + url }, { status: 500 });
+    }) as typeof fetch;
+    localStorage.setItem("wmma.review.later", JSON.stringify(later));
+    const remove = mount(items.length);
+    unmount = () => {
+      remove();
+      globalThis.fetch = suiteFetch;
+    };
+    await until(() => topCard() !== null);
+  };
+  const title = () => $(".quest-title")!.textContent;
+  const bar = () => $(".quest-bar-label")!.textContent;
+  const party = () => $(".celebrate-card")?.textContent ?? "";
+  const ready = () => until(() => !($(".round.later") as HTMLButtonElement).disabled);
+  const accept = async (id: string) => {
+    await until(() => top().includes(`SHOP ${id}`));
+    await ready();
+    swipe(topCard()!, 180);
+    await until(() => !top().includes(`SHOP ${id}`));
+  };
+  const defer = async (id: string) => {
+    await until(() => top().includes(`SHOP ${id}`));
+    await ready();
+    swipe(topCard()!, -180);
+    await until(() => !top().includes(`SHOP ${id}`));
+  };
+
+  test("saved cards don't hold up the milestone: it is awarded and the next one starts", async () => {
+    await start([item("Q1", 40), item("Q2", 50), item("Q3", 60), item("Y1", 101), item("Y2", 120)]);
+    expect(title()).toBe("3 to clear · This quarter");
+
+    await defer("Q1");
+    expect([title(), bar()]).toEqual(["2 to clear · This quarter", "0/2"]);
+    await defer("Q2");
+    expect(party()).toBe("");
+    await accept("Q3");
+    await until(() => party().includes("This quarter cleared!"));
+    expect(party()).toContain("2 saved for later");
+    expect(party()).toContain("Next: This year · 2 to go");
+
+    // The deck moved on to older cards, and so did the milestone.
+    expect(top()).toContain("SHOP Y1");
+    expect([title(), bar()]).toEqual(["2 to clear · This year", "1/3"]);
+    await accept("Y1");
+    expect([title(), bar()]).toEqual(["1 to clear · This year", "2/3"]);
+    await accept("Y2");
+    await until(() => party().includes("This year cleared!"));
+
+    // Only the saved cards are left. They come back under "Everything".
+    expect(top()).toContain("SHOP Q1");
+    expect([title(), bar()]).toEqual(["2 to clear · Everything", "3/5"]);
+    await defer("Q1"); // still undecided: nothing changes but the order
+    expect([title(), bar()]).toEqual(["2 to clear · Everything", "3/5"]);
+    await accept("Q2");
+    expect(party()).not.toContain("Inbox zero");
+    await accept("Q1");
+    await until(() => party().includes("Inbox zero!"));
+    expect(text()).toContain("All caught up");
+  }, 15000);
+
+  test("saving the last open card for later also finishes the milestone, and undo reopens it", async () => {
+    await start([item("Q1", 40), item("Q2", 50), item("Y1", 101)]);
+    await accept("Q1");
+    await defer("Q2");
+    await until(() => party().includes("This quarter cleared!"));
+    expect(title()).toBe("1 to clear · This year");
+    await ready();
+    ($(".round.undo") as HTMLButtonElement).click();
+    await until(() => top().includes("SHOP Q2"));
+    expect([title(), bar()]).toEqual(["1 to clear · This quarter", "1/2"]);
+  });
+
+  test("cards saved in an earlier visit neither block a milestone nor award it again", async () => {
+    await start([item("Q1", 40), item("Q2", 50), item("Y1", 101)], ["Q1", "Q2"]);
+    expect(top()).toContain("SHOP Y1");
+    expect(title()).toBe("1 to clear · This year");
+    await accept("Y1");
+    await until(() => party().includes("This year cleared!"));
+    await until(() => party() === "");
+    await accept("Q1");
+    await new Promise((r) => setTimeout(r, 100));
+    expect(party()).toBe(""); // Q2 is still waiting
+    expect(title()).toBe("1 to clear · Everything");
+    await accept("Q2");
+    await until(() => party().includes("Inbox zero!"));
+  }, 15000);
+
+  test("saving everything for later without sorting anything awards nothing", async () => {
+    await start([item("Q1", 40), item("Y1", 101)]);
+    await defer("Q1");
+    expect(title()).toBe("1 to clear · This year");
+    await defer("Y1");
+    await until(() => title() === "2 to clear · Everything");
+    expect(party()).toBe("");
   });
 });

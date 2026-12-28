@@ -6,6 +6,8 @@
  * "Always" turns the choice into a rule for the payee, at any amount or only this one.
  * Newest transactions come first, so the milestones (today, this week, …)
  * clear one after another; accepts feed the 3-swipe rule learning on the server.
+ * A milestone is cleared once only cards saved for later are left in it; those
+ * come back at the end, under "Everything", so the deck and milestones stay in step.
  */
 import { useEffect, useMemo, useRef, useState } from "preact/hooks";
 import { api, ApiError, catLabel, dayLabel, leaf, money, useApi } from "../api";
@@ -88,7 +90,7 @@ export function Review() {
   const [streak, setStreak] = useState(0);
   /** What was done since opening the screen, newest last. */
   const [history, setHistory] = useState<Step[]>([]);
-  const [celebrate, setCelebrate] = useState<{ title: string; badge: string; key: number } | null>(null);
+  const [celebrate, setCelebrate] = useState<{ title: string; badge: string; saved: number; key: number } | null>(null);
   const [picker, setPicker] = useState(false);
   /** The suggestion tapped on the current card; until one is tapped, Jev's top pick is selected. */
   const [picked, setPicked] = useState<{ id: string; account: string } | null>(null);
@@ -175,28 +177,32 @@ export function Review() {
   const setAlways = (scope: Always | null) => card && !busy && setAlwaysFor(scope && { id: card.wmma_id, scope });
   const entityName = (slug: string | null) => entities.find((e) => e.slug === slug)?.name ?? slug ?? "—";
 
-  const tiers = useMemo(
-    () =>
-      MILESTONES.map((m) => {
-        const left = queue.filter((i) => within(m, i.date)).length;
-        const done = sorted.filter((d) => within(m, d)).length;
-        return { ...m, left, done, total: left + done, cleared: left === 0 };
-      }),
-    [queue, sorted],
-  );
+  const tiers = useMemo(() => {
+    const laterIds = new Set(later);
+    return MILESTONES.map((m) => {
+      const inTier = queue.filter((i) => within(m, i.date));
+      const saved = inTier.filter((i) => laterIds.has(i.wmma_id)).length;
+      // Saved cards wait at the back of the whole deck, so they must not hold up a dated milestone.
+      // "Everything" does count them: it is only cleared when the queue is really empty.
+      const left = m.id === "all" ? inTier.length : inTier.length - saved;
+      const done = sorted.filter((d) => within(m, d)).length;
+      return { ...m, left, saved, done, total: left + done, cleared: left === 0 };
+    });
+  }, [queue, sorted, later]);
   const current = tiers.find((t) => !t.cleared) ?? tiers[tiers.length - 1]!;
 
   // Celebrate each milestone the moment it's cleared during this session.
   const clearedBefore = useRef<Set<string> | null>(null);
   useEffect(() => {
     if (!items) return;
-    const now = new Set(tiers.filter((t) => t.cleared && t.total > 0).map((t) => t.id));
+    // Includes tiers with nothing but saved cards: sorting one of those later is not a new milestone.
+    const now = new Set(tiers.filter((t) => t.cleared).map((t) => t.id));
     if (clearedBefore.current) {
       const fresh = tiers.filter((t) => now.has(t.id) && !clearedBefore.current!.has(t.id) && t.done > 0);
       const biggest = fresh[fresh.length - 1];
       if (biggest) {
         const key = Date.now();
-        setCelebrate({ title: biggest.id === "all" ? "Inbox zero" : `${biggest.label} cleared`, badge: biggest.badge, key });
+        setCelebrate({ title: biggest.id === "all" ? "Inbox zero" : `${biggest.label} cleared`, badge: biggest.badge, saved: biggest.id === "all" ? 0 : biggest.saved, key });
         navigator.vibrate?.([30, 40, 60, 40, 90]);
         setTimeout(() => setCelebrate((c) => (c?.key === key ? null : c)), 2200);
       }
@@ -533,7 +539,7 @@ export function Review() {
         </div>
       )}
 
-      {celebrate && <Celebration key={celebrate.key} title={celebrate.title} badge={celebrate.badge} next={current.cleared ? null : current} />}
+      {celebrate && <Celebration key={celebrate.key} title={celebrate.title} badge={celebrate.badge} saved={celebrate.saved} next={current.cleared ? null : current} />}
 
       <Sheet open={picker} onClose={() => setPicker(false)} title={card ? `Categorize ${card.payee}` : "Categorize"}>
         {card && (
@@ -555,7 +561,8 @@ export function Review() {
   );
 }
 
-type Tier = Milestone & { left: number; done: number; total: number; cleared: boolean };
+/** `saved` = cards set aside for later; only "Everything" also counts them in `left`. */
+type Tier = Milestone & { left: number; saved: number; done: number; total: number; cleared: boolean };
 
 /**
  * The game layer, kept to a slim strip: how many to go for the current
@@ -592,7 +599,7 @@ function Quest({ tiers, current, streak, sessionDone, later }: { tiers: Tier[]; 
         {trail.map((t) => (
           <span
             class={`ms${t.cleared ? " ms-cleared" : ""}${t.id === current.id && !t.cleared ? " ms-now" : ""}`}
-            title={`${t.label} · ${t.days === Infinity ? "every transaction" : t.days === 0 ? "dated today" : `last ${t.days + 1} days`}${t.cleared ? " · cleared" : ` · ${t.left} to go`}`}
+            title={`${t.label} · ${t.days === Infinity ? "every transaction" : t.days === 0 ? "dated today" : `last ${t.days + 1} days`}${t.cleared ? " · cleared" : ` · ${t.left} to go`}${t.saved ? ` · ${t.saved} saved for later` : ""}`}
           >
             <span class="ms-emoji" aria-hidden="true">{t.badge}</span>
             {t.id === current.id && !t.cleared && <span class="ms-label">{t.label}</span>}
@@ -610,7 +617,7 @@ function Quest({ tiers, current, streak, sessionDone, later }: { tiers: Tier[]; 
 const CONFETTI_COLORS = ["#16a874", "#3b82f6", "#a855f7", "#f59e0b", "#ec4899", "#14b8a6", "#facc15"];
 
 /** Full-screen milestone celebration: confetti rain, a badge that bursts in, and what's next. */
-function Celebration({ title, badge, next }: { title: string; badge: string; next: Tier | null }) {
+function Celebration({ title, badge, saved, next }: { title: string; badge: string; saved: number; next: Tier | null }) {
   const pieces = useMemo(
     () =>
       Array.from({ length: 70 }, (_, i) => ({
@@ -640,6 +647,7 @@ function Celebration({ title, badge, next }: { title: string; badge: string; nex
           <span class="badge-emoji">{badge}</span>
         </div>
         <strong>{title}!</strong>
+        {saved > 0 && <span>{saved} saved for later</span>}
         <span>{next ? `Next: ${next.label} · ${next.left} to go` : "Everything is sorted 🙌"}</span>
       </div>
     </div>
