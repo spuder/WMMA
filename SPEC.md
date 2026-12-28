@@ -113,7 +113,7 @@ All importers: store the raw file under `imports/`, produce journal entries with
 | YNAB CSV | Register export (+ optional plan export for budgets). For users who left YNAB but kept exports. Same output as the API importer |
 | QFX/OFX | Parse in TypeScript (write a small parser if no solid library). Use `FITID` as `source_id` |
 | Generic CSV | Column-mapping config per bank; content hash as `source_id` |
-| SimpleFIN | Access URL from env. Daily scheduled pull + manual refresh endpoint. Investment balances where available |
+| SimpleFIN | Access URL from env. Scheduled pull every 6 hours + manual refresh endpoint. Investment balances where available |
 | REI Hub | Import exports for rental properties; keep its categories via `mappings` |
 
 YNAB specifics:
@@ -213,7 +213,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | `JEV_API_KEY` | Jev API key (optional; can be set in UI) |
 | `SIMPLEFIN_ACCESS_URL` | SimpleFIN access URL |
 | `YNAB_TOKEN` | YNAB personal access token (optional) |
-| `SIMPLEFIN_SYNC_CRON` | default daily |
+| `SIMPLEFIN_SYNC_CRON` | default every 6 hours |
 
 ## 11. Milestones
 
@@ -267,7 +267,7 @@ Raised during spec review. Resolve before the milestone noted.
 - **M2 — CLI.** `wmma import ...` inside the container calls the local REST API, so the server stays the only journal writer.
 - **M3 — bank imports don't fuzzy-match YNAB imports against bank data in reverse.** YNAB history is expected to be imported first; QFX/CSV/SimpleFIN records then merge into matching YNAB entries. A YNAB import run after bank data only de-duplicates by YNAB id.
 - **M3 — transfers seen only through bank feeds** (e.g. a card payment appearing in both the checking and the card feed) land as two uncategorised entries; turning them into one transfer is categorisation work (M4).
-- **M3 — SimpleFIN** syncs from 14 days before the last sync (first sync: 90 days back), excludes pending transactions, and records reported balances in `balance_snapshots`. Schedule: `SIMPLEFIN_SYNC_CRON` (default `0 6 * * *`, in `WMMA_TZ`).
+- **M3 — SimpleFIN** syncs from 14 days before the last sync (first sync: 90 days back), excludes pending transactions, and records reported balances in `balance_snapshots`. Schedule: `SIMPLEFIN_SYNC_CRON` (default `0 */6 * * *`, in `WMMA_TZ`).
 - **M3 — SimpleFIN request limits.** The Bridge allows about 24 `/accounts` requests a day and disables the token after repeated excess. WMMA logs every request (`simplefin.guard`), failed ones included. Manual syncs (UI, CLI, MCP) need 15 minutes since the last sync, unless the account choice changed; they and account-list refreshes stop at 12 requests in 24 hours, and for 24 hours after a quota warning. The scheduled sync is recorded but never blocked. A manual sync fetches what the Bridge holds; it cannot make the Bridge refresh from the bank.
 - **M4 — categories Jev may pick** are the Income/Expenses accounts the transaction's entity already uses (all such accounts if it uses fewer than two), most-used first, capped at Jev's 255-option limit; outflows are offered Expenses only, inflows Income and Expenses. Entity templates (M5) will widen this.
 - **M4 — rule matching**: manual rules before learned ones, oldest first. A learned (swipe) rule matches the normalised payee (`payeeKey`: lower-case, digits and punctuation removed, so "GROCER #12" and "GROCER #13" are the same payee). When the 3rd accept creates a rule, it is also applied to that payee's other pending queue items.

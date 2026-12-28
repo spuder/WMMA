@@ -144,6 +144,13 @@ describe("cron", () => {
     expect(() => parseCron("61 * * * *")).toThrow();
     expect(() => parseCron("* * *")).toThrow();
   });
+  test("SimpleFIN syncs every 6 hours unless configured", () => {
+    const allowed = { WMMA_ALLOWED_USERS: "alice@example.com" };
+    const spec = parseCron(loadConfig({ ...allowed, SIMPLEFIN_SYNC_CRON: "" }).simplefinSyncCron); // compose passes "" when unset
+    const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => cronMatches(spec, new Date(Date.UTC(2026, 2, 1, h)), "UTC"));
+    expect(hours).toEqual([0, 6, 12, 18]);
+    expect(loadConfig({ ...allowed, SIMPLEFIN_SYNC_CRON: "0 6 * * *" }).simplefinSyncCron).toBe("0 6 * * *");
+  });
 });
 
 describe("dedup planning", () => {

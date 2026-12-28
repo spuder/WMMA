@@ -16,7 +16,7 @@ const KINDS: Array<[Kind, string, string, string]> = [
 const SOURCE_LABEL: Record<string, string> = { simplefin: "SimpleFIN", qfx: "QFX / OFX", csv: "Bank CSV", ynab: "YNAB", "ynab-csv": "YNAB CSV", reihub: "REI Hub" };
 const KIND_LABEL: Record<string, string> = { bank: "Checking & savings", credit: "Credit card", investment: "Investment", loan: "Loan", asset: "Asset", real_estate: "Real estate" };
 
-/** A readable form of the common cron shapes ("0 6 * * *" → "Daily at 6:00 AM"). */
+/** A readable form of the common cron shapes ("0 6 * * *" → "Daily at 6:00 AM", "0 *\/6 * * *" → "Every 6 hours"). */
 function scheduleText({ cron, tz }: SfStatus["schedule"]): string {
   const m = /^(\d{1,2}) (\d{1,2}|\*\/\d+) \* \* \*$/.exec(cron.trim());
   if (m && /^\d+$/.test(m[2]!)) {
@@ -410,7 +410,7 @@ function BankSync({
           <span class="sf-wmma"><Icon.logo /></span>
         </div>
         <h3>Sync your banks automatically</h3>
-        <p class="muted">SimpleFIN Bridge connects to thousands of US banks and card issuers. WMMA pulls new transactions and balances every day.</p>
+        <p class="muted">SimpleFIN Bridge connects to thousands of US banks and card issuers. WMMA pulls new transactions and balances automatically.</p>
         <ol class="sf-steps">
           <li><span>1</span>Add your banks in <a href="https://beta-bridge.simplefin.org/my-account" target="_blank" rel="noreferrer">SimpleFIN Bridge ↗</a></li>
           <li><span>2</span>Create a Setup Token there and paste it in Settings</li>

@@ -38,7 +38,7 @@ See [SPEC.md](SPEC.md) for the full design and milestones.
 - **M6 REST API + MCP:** transaction search/edit/split, mappings with regeneration, cash-flow / spending / net-worth reports, settings (Jev key stored encrypted), and an MCP server with 9 read and 9 write tools.
 - **M5 entities, budgets, transfers, assets, REI Hub:** tax-form category templates per entity, archive with history kept, budgets with rollover, inter-entity transfers via due-to/due-from, asset valuations, REI Hub CSV, YNAB past budgets; P&L and budget reports.
 - **M4 categorization:** rules → Jev (applied at ≥ 0.90 confidence) → review queue; 3 accepts of a payee create a rule. Runs after every import.
-- **M3 bank imports:** QFX/OFX, generic CSV (per-bank column profiles), SimpleFIN (daily + on demand). Overlapping imports from different sources merge instead of duplicating.
+- **M3 bank imports:** QFX/OFX, generic CSV (per-bank column profiles), SimpleFIN (every 6 hours + on demand). Overlapping imports from different sources merge instead of duplicating.
 
 ## Importing from YNAB
 
@@ -98,7 +98,7 @@ Back up the `wmma-secret-key` volume along with `wmma-data`; the encrypted
 credentials cannot be recovered without it. `WMMA_SECRET_KEY` remains available
 only to migrate secrets from older deployments.
 
-WMMA syncs daily. To sync sooner, use the ↻ button on **Activity** (or pull down,
+WMMA syncs every 6 hours. To sync sooner, use the ↻ button on **Activity** (or pull down,
 when WMMA runs from your home screen), **Sync now** on **Imports**, or `wmma sync
 simplefin`. This fetches what SimpleFIN holds right now. It can't make SimpleFIN
 check your bank, which happens about once a day, and pending transactions are not
@@ -274,7 +274,7 @@ The same `compose.yaml` works as a [Dockhand](https://github.com/Finsys/dockhand
 | `WMMA_TZ` | timezone, default `UTC` |
 | `WMMA_DATA_DIR` | default `/data` |
 | `YNAB_TOKEN` | YNAB personal access token (for `import ynab-api`) |
-| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 6 * * *`); connect accounts in Settings. Scheduled syncs count toward the 12 requests a day that manual syncs may reach |
+| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 */6 * * *`, every 6 hours); connect accounts in Settings. Scheduled syncs count toward the 12 requests a day that manual syncs may reach |
 | `JEV_API_KEY` | Jev (TypeSafe) API key; optional `JEV_BASE_URL`, `JEV_MODEL`, `JEV_TIMEOUT_MS` (per request, default 30000) |
 | `WMMA_SECRET_KEY` | Optional legacy migration key; new deployments generate a key in the persistent `wmma-secret-key` volume |
 
