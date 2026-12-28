@@ -105,11 +105,12 @@ check your bank, which happens about once a day, and pending transactions are no
 imported.
 
 SimpleFIN allows about 24 requests a day and disables connections that keep going
-over. WMMA therefore allows one manual sync every 15 minutes and stops manual
-requests at 12 in 24 hours, counting scheduled syncs. **Activity** shows how many
+over. WMMA therefore never makes more than 12 requests in 24 hours, scheduled syncs
+included, and allows one manual sync every 15 minutes. **Activity** shows how many
 are left, from WMMA's own log (SimpleFIN doesn't report usage). If SimpleFIN warns about too
-many requests, manual syncs pause for 24 hours. Scheduled syncs always run, so keep
-`SIMPLEFIN_SYNC_CRON` well under 24 runs a day.
+many requests, all syncs pause for 24 hours. A scheduled sync that would go over is
+skipped, and the next one catches up. WMMA can't see requests from other apps that
+use the same SimpleFIN connection.
 
 ## Web UI
 
@@ -274,7 +275,7 @@ The same `compose.yaml` works as a [Dockhand](https://github.com/Finsys/dockhand
 | `WMMA_TZ` | timezone, default `UTC` |
 | `WMMA_DATA_DIR` | default `/data` |
 | `YNAB_TOKEN` | YNAB personal access token (for `import ynab-api`) |
-| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 */6 * * *`, every 6 hours); connect accounts in Settings. Scheduled syncs count toward the 12 requests a day that manual syncs may reach |
+| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 */6 * * *`, every 6 hours); connect accounts in Settings. Scheduled syncs count toward the limit of 12 requests a day and are skipped once it is reached |
 | `JEV_API_KEY` | Jev (TypeSafe) API key; optional `JEV_BASE_URL`, `JEV_MODEL`, `JEV_TIMEOUT_MS` (per request, default 30000) |
 | `WMMA_SECRET_KEY` | Optional legacy migration key; new deployments generate a key in the persistent `wmma-secret-key` volume |
 

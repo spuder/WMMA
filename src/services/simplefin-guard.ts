@@ -2,15 +2,15 @@
  * Request budget for SimpleFIN Bridge. The Bridge expects at most 24 requests a
  * day, warns when that is exceeded and then disables the Access Token. Every
  * /accounts request WMMA makes shares that quota (scheduled sync, Sync now,
- * account list, CLI, MCP), so they are all recorded here and the ones a person
- * or AI client can repeat are limited. The scheduled sync is never blocked.
+ * account list, CLI, MCP), so they are all recorded here and none may go over
+ * the limit. Only the cooldown between syncs leaves the scheduled sync alone.
  */
 import { SimplefinError, simplefinErrors, type SimplefinAccountSet } from "../importers/simplefin";
 import { ServiceError, type ServiceContext } from "./context";
 
 export const SIMPLEFIN_GUARD = "simplefin.guard";
 export const SYNC_COOLDOWN_MS = 15 * 60_000;
-/** Half the Bridge's allowance, so the scheduled sync always has room. */
+/** Hard cap for requests of every kind: half the Bridge's allowance. */
 export const MAX_REQUESTS_24H = 12;
 const DAY_MS = 86_400_000;
 
@@ -35,7 +35,7 @@ export interface ManualSync {
   reason: SyncBlockReason | null;
   /** Requests of every kind in the last 24 hours, from WMMA's own log: SimpleFIN has no way to ask. */
   requests24h: number;
-  /** How many of those WMMA allows before manual syncs stop. */
+  /** The most WMMA makes in 24 hours. */
   limit: number;
 }
 
@@ -62,7 +62,6 @@ function writeGuard(ctx: ServiceContext, s: GuardState): void {
 
 /** The limit that lasts longest, if any applies to this kind of request. */
 function blockedUntil(s: GuardState, kind: SimplefinRequestKind, now: number): { until: number; reason: SyncBlockReason } | null {
-  if (kind === "scheduled") return null;
   const blocks: Array<{ until: number; reason: SyncBlockReason }> = [];
   if (s.pausedUntil) blocks.push({ until: s.pausedUntil, reason: "paused" });
   if (s.requests.length >= MAX_REQUESTS_24H) blocks.push({ until: s.requests[s.requests.length - MAX_REQUESTS_24H]! + DAY_MS, reason: "limit" });
@@ -99,7 +98,7 @@ export async function guardedRequest(ctx: ServiceContext, kind: SimplefinRequest
         ? `SimpleFIN was checked ${wait(now - before.cooldownFrom!)} ago. ${again}`
         : block.reason === "limit"
           ? `WMMA has asked SimpleFIN ${before.requests.length} times in the last 24 hours, and more could get the connection disabled. ${again}`
-          : `SimpleFIN said WMMA is asking too often, so manual syncs are paused. ${again}`,
+          : `SimpleFIN said WMMA is asking too often, so syncing is paused. ${again}`,
       429,
     );
   }
@@ -124,6 +123,15 @@ export async function guardedRequest(ctx: ServiceContext, kind: SimplefinRequest
 /** Let the next sync skip the cooldown: a newly switched-on account shouldn't have to wait. */
 export function clearSyncCooldown(ctx: ServiceContext): void {
   writeGuard(ctx, { ...readGuard(ctx, Date.now()), cooldownFrom: null });
+}
+
+/**
+ * A new connection starts clean but keeps the request count: reconnecting the
+ * same SimpleFIN account must not be a way past the daily limit.
+ */
+export function resetGuardForNewConnection(ctx: ServiceContext): void {
+  const { requests } = readGuard(ctx, Date.now());
+  writeGuard(ctx, { requests, cooldownFrom: null, pausedUntil: null, errors: [] });
 }
 
 export function simplefinGuardStatus(ctx: ServiceContext): { manualSync: ManualSync; lastErrors: string[] } {

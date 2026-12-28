@@ -3,7 +3,7 @@ import { JevClient } from "../jev";
 import { SecretsError } from "../secrets";
 import { claimAccessUrl } from "../importers/simplefin";
 import { ServiceError, type ServiceContext } from "./context";
-import { SIMPLEFIN_GUARD } from "./simplefin-guard";
+import { resetGuardForNewConnection, SIMPLEFIN_GUARD } from "./simplefin-guard";
 
 /** Settings the UI may change. Internal bookkeeping keys (e.g. simplefin.last_sync) are read-only. */
 const WRITABLE = /^ui\.[a-z0-9_.-]{1,64}$/;
@@ -87,8 +87,11 @@ export async function putSettings(
     throw e;
   }
   if (jevKey !== undefined) ctx.jev = jevFromConfig(ctx, jevKey);
-  // A new connection starts with its own quota and nothing synced.
-  if (simplefinUrl !== undefined) ctx.db.query("DELETE FROM settings WHERE key IN (?, ?)").run("simplefin.last_sync", SIMPLEFIN_GUARD);
+  // A new connection starts with nothing synced.
+  if (simplefinUrl !== undefined) {
+    ctx.db.query("DELETE FROM settings WHERE key = ?").run("simplefin.last_sync");
+    resetGuardForNewConnection(ctx);
+  }
   if (settingsEntries.length) {
     const put = ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)");
     const del = ctx.db.query("DELETE FROM settings WHERE key = ?");

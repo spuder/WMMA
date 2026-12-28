@@ -362,7 +362,7 @@ const SIMPLEFIN_LAST_SYNC = "simplefin.last_sync";
 export function syncSimplefin(
   ctx: ServiceContext,
   actor: string,
-  /** `scheduled` marks the cron's own run, which the manual-sync limits never block. */
+  /** `scheduled` marks the cron's own run, which skips the 15-minute cooldown but not the daily limit. */
   opts: BankImportOptions & { startDate?: string; fetch?: typeof fetch; scheduled?: boolean } = {},
 ): Promise<BankImportResult> {
   return serial(async () => {

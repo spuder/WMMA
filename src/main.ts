@@ -15,7 +15,7 @@ import { syncSimplefin } from "./services/bank-imports";
 import { fetchEnabled, prefetchLogos } from "./services/logos";
 import { parseAccessUrl } from "./importers/simplefin";
 import type { Database } from "bun:sqlite";
-import type { ServiceContext } from "./services/context";
+import { ServiceError, type ServiceContext } from "./services/context";
 
 async function healthcheck(): Promise<never> {
   const port = process.env.WMMA_PORT || "3000";
@@ -134,7 +134,8 @@ async function serve(): Promise<void> {
             .catch((e) => console.error("Logo fetch failed:", e));
         }
       } catch (e) {
-        console.error("SimpleFIN sync failed:", e);
+        if (e instanceof ServiceError && e.status === 429) console.warn(`SimpleFIN sync skipped: ${e.message}`);
+        else console.error("SimpleFIN sync failed:", e);
       }
     }
   });

@@ -14,7 +14,7 @@ import { createFetchHandler } from "../src/server";
 import { previewSimplefinAccounts, saveSimplefinAccountMappings, syncSimplefin } from "../src/services/bank-imports";
 import { ensureEntity } from "../src/services/accounts";
 import type { ServiceContext } from "../src/services/context";
-import { clearSyncCooldown, guardedRequest, isQuotaWarning, MAX_REQUESTS_24H, SIMPLEFIN_GUARD, simplefinGuardStatus } from "../src/services/simplefin-guard";
+import { clearSyncCooldown, guardedRequest, isQuotaWarning, MAX_REQUESTS_24H, resetGuardForNewConnection, SIMPLEFIN_GUARD, simplefinGuardStatus } from "../src/services/simplefin-guard";
 import { freePort, hledgerWebBin } from "./helpers";
 
 const me = "alice@example.com";
@@ -57,7 +57,7 @@ describe("request budget", () => {
     expect(sent).toBe(1);
   });
 
-  test("12 requests in a rolling 24 hours, then manual requests of any kind wait for the oldest to expire", async () => {
+  test("12 requests in a rolling 24 hours, then requests of any kind wait for the oldest to expire", async () => {
     const now = Date.now();
     setGuard(ctx, { requests: Array.from({ length: MAX_REQUESTS_24H }, (_, i) => now - (23 - i) * HOUR) });
     await expect(guardedRequest(ctx, "sync", send)).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/12 times.*Try again in 1 hour\./) });
@@ -71,12 +71,25 @@ describe("request budget", () => {
     expect(sent).toBe(1);
   });
 
-  test("the scheduled sync is never blocked, but is recorded", async () => {
+  test("the scheduled sync ignores the cooldown but never passes the limit or a pause", async () => {
     const now = Date.now();
-    setGuard(ctx, { requests: Array.from({ length: 20 }, () => now - HOUR), cooldownFrom: now - MIN, pausedUntil: now + HOUR });
+    const used = (n: number) => Array.from({ length: n }, () => now - HOUR);
+    setGuard(ctx, { requests: used(MAX_REQUESTS_24H - 1), cooldownFrom: now - MIN });
     await guardedRequest(ctx, "scheduled", send);
+    expect(simplefinGuardStatus(ctx).manualSync.requests24h).toBe(MAX_REQUESTS_24H);
+    await expect(guardedRequest(ctx, "scheduled", send)).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/12 times/) });
+    setGuard(ctx, { requests: used(1), pausedUntil: now + HOUR });
+    await expect(guardedRequest(ctx, "scheduled", send)).rejects.toMatchObject({ status: 429, message: expect.stringMatching(/paused/) });
     expect(sent).toBe(1);
-    expect(simplefinGuardStatus(ctx).manualSync.requests24h).toBe(21);
+  });
+
+  test("a new connection lifts a pause but keeps the request count", async () => {
+    const now = Date.now();
+    setGuard(ctx, { requests: Array.from({ length: MAX_REQUESTS_24H }, () => now - HOUR), cooldownFrom: now, pausedUntil: now + 20 * HOUR, errors: ["old"] });
+    resetGuardForNewConnection(ctx);
+    expect(simplefinGuardStatus(ctx)).toMatchObject({ manualSync: { reason: "limit", requests24h: MAX_REQUESTS_24H }, lastErrors: [] });
+    await expect(guardedRequest(ctx, "scheduled", send)).rejects.toMatchObject({ status: 429 });
+    expect(sent).toBe(0);
   });
 
   test("failed requests count and their error is kept for the UI", async () => {
@@ -90,7 +103,7 @@ describe("request budget", () => {
     expect(simplefinGuardStatus(ctx).lastErrors).toEqual([]);
   });
 
-  test("a quota warning, or HTTP 429, pauses manual requests for 24 hours", async () => {
+  test("a quota warning, or HTTP 429, pauses requests for 24 hours", async () => {
     const paused = () => {
       const s = simplefinGuardStatus(ctx).manualSync;
       expect(s.reason).toBe("paused");
