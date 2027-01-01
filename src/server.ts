@@ -21,7 +21,7 @@ import {
 import { SimplefinError } from "./importers/simplefin";
 import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds, undoReview } from "./services/categorize";
 import { addAccount, addEntity, listEntities, updateAccount, updateEntity } from "./services/entities";
-import { listBudgets, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
+import { listBudgets, recordContribution, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
 import { setOpeningBalance } from "./services/opening-balances";
 import { budgetHistory, budgetReport, pnl } from "./services/reports";
 import { importReiHub } from "./services/bank-imports";
@@ -433,6 +433,13 @@ Object.assign(routes, {
     const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
     return Response.json(
       await recordTransfer(ctx, identity.login, { from: str(b.from, "from"), to: str(b.to, "to"), amount: b.amount, date: b.date, ...(typeof b.memo === "string" ? { memo: b.memo } : {}) }),
+      { status: 201 },
+    );
+  },
+  "POST /api/v1/contributions": async (req, identity, ctx) => {
+    const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
+    return Response.json(
+      await recordContribution(ctx, identity.login, { account: str(b.account, "account"), amount: b.amount, date: b.date, contributor: b.contributor, ...(typeof b.memo === "string" ? { memo: b.memo } : {}) }),
       { status: 201 },
     );
   },

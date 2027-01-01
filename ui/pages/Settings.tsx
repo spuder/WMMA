@@ -121,7 +121,7 @@ export function Settings() {
                   {s.data.simplefin.configured ? `Connected · ${s.data.simplefin.source === "env" ? "from environment" : "set here"}` : "Not configured"}
                 </span>
               </div>
-              <div class="small">1. Add the banks you want to connect in <a href="https://beta-bridge.simplefin.org/my-account" target="_blank" rel="noreferrer" style={{ color: "var(--accent-text)", fontWeight: 650 }}>your SimpleFIN Bridge account</a>.</div>
+              <div class="small">1. Add the banks you want to connect in <a href="https://beta-bridge.simplefin.org/my-account" target="_blank" rel="noreferrer" style={{ color: "var(--accent-text)", fontWeight: 650 }}>your SimpleFIN Bridge account</a>. Not listed there? <a href="#/accounts?add=manual" style={{ color: "var(--accent-text)", fontWeight: 650 }}>Add the account by hand</a>.</div>
               {s.data.simplefin.canStoreInUi ? (
                 <>
                   <div class="small">2. In SimpleFIN Bridge, create and copy a Setup Token. Paste it below; WMMA exchanges it for an Access URL and stores that URL encrypted.</div>

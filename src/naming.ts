@@ -43,6 +43,8 @@ export const UNCATEGORIZED_INCOME = "Income:Uncategorized";
 export const UNCATEGORIZED_EXPENSE = "Expenses:Uncategorized";
 export const UNREALIZED = "Equity:Unrealized";
 export const OPENING_BALANCES = "Equity:OpeningBalances";
+/** Money put into an investment from outside WMMA (gifts, employer or government deposits). */
+export const CONTRIBUTIONS = "Equity:Contributions";
 /** Clearing account for transfers YNAB records as split-to-split (see ynab/convert.ts). */
 export const TRANSFER_CLEARING = "Equity:Transfers";
 

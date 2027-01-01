@@ -4,6 +4,7 @@ import { businessStyle, go, useApp } from "../app";
 import { Chart, type Theme } from "../components/chart";
 import { axis, Donut, Kpis, periodLabel, qs, Seg, signed, type Slice, Spark, useStored, valueAxis, ReportFilters, useScope } from "../components/report-kit";
 import { ErrorBox, Loading } from "../components/ui";
+import { isStale, STALE_VALUE_DAYS } from "./Accounts";
 import { type AccountSeries, type Span, SPANS, spanRange, trimLeading } from "./NetWorth";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -30,6 +31,7 @@ export function Investments() {
   const [span, setSpan] = useStored<Span>("investments.span", "1y", SPANS.map(([k]) => k));
   const r = spanRange(span);
   const { data: raw, error } = useApi(`/reports/balances${qs({ from: r.from, interval: r.interval, entities: scope.param })}`, [scope.param, span]);
+  const accts = useApi<{ accounts: any[] }>("/accounts");
   const all = raw ? (span === "all" ? trimLeading(raw) : raw) : null;
   const accounts: AccountSeries[] = (all?.accounts ?? []).filter((a: AccountSeries) => a.kind === "investment");
   const periods: any[] = all?.periods ?? [];
@@ -59,6 +61,7 @@ export function Investments() {
     }),
     [all],
   );
+  const stale = (accts.data?.accounts ?? []).filter((a) => isStale(a) && accounts.some((x) => x.slug === a.slug));
   if (error) return <ErrorBox error={error} />;
   const now = value.at(-1) ?? 0;
   const start = value[0] ?? 0;
@@ -86,6 +89,11 @@ export function Investments() {
         </div>
       ) : (
         <>
+          {stale.length > 0 && (
+            <div class="card small">
+              <strong>{stale.map((a) => a.name).join(", ")}</strong>: value is more than {STALE_VALUE_DAYS} days old. <a href="#/accounts" style={{ color: "var(--accent-text)", fontWeight: 650 }}>Update it under Accounts</a>.
+            </div>
+          )}
           <Kpis
             items={[
               { label: "Total value", value: money(now) },

@@ -24,6 +24,7 @@ const USAGE = `usage:
   wmma entity archive <slug> <YYYY-MM-DD>
   wmma budget set <entity> <Expenses:...> <YYYY-MM> <amount>
   wmma transfer <from-slug> <to-slug> <amount> <YYYY-MM-DD> [memo]
+  wmma contribution <account-slug> <amount> <YYYY-MM-DD> [government|employer|family|charity|other] [memo]
   wmma valuation <account-slug> <YYYY-MM-DD> <value>
   wmma opening-balance <account-slug>    match SimpleFIN's last reported balance
   wmma report pnl [--entity SLUG] --from YYYY-MM-DD --to YYYY-MM-DD
@@ -155,6 +156,9 @@ export async function runCli(cmd: string, argv: string[]): Promise<number> {
     } else if (cmd === "transfer" && positionals.length >= 4) {
       const [from, to, amount, date, ...memo] = positionals;
       res = await fetch(`${base}/transfers`, { method: "POST", headers, body: JSON.stringify({ from, to, amount, date, memo: memo.join(" ") }) });
+    } else if (cmd === "contribution" && positionals.length >= 3) {
+      const [account, amount, date, contributor, ...memo] = positionals;
+      res = await fetch(`${base}/contributions`, { method: "POST", headers, body: JSON.stringify({ account, amount, date, contributor, memo: memo.join(" ") }) });
     } else if (cmd === "valuation" && positionals.length === 3) {
       const [account, date, value] = positionals;
       res = await fetch(`${base}/valuations`, { method: "POST", headers, body: JSON.stringify({ account, date, value }) });

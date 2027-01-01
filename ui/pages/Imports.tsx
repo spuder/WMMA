@@ -463,6 +463,7 @@ function BankSync({
           <li><span>3</span>Choose which accounts to sync</li>
         </ol>
         <a class="btn primary" href="#/settings">Connect SimpleFIN</a>
+        <div class="muted small">Institution not supported? <a href="#/accounts?add=manual">Add the account by hand</a>.</div>
       </div>
     );
   else if (rows.length === 0)
@@ -536,7 +537,7 @@ function BankSync({
           })}
         </div>
         <div class="sf-foot muted small">
-          {s.snapshotAt ? `Account list from SimpleFIN, ${ago(s.snapshotAt)}.` : "Showing linked WMMA accounts; sync once to load balances from SimpleFIN."} New accounts at your bank appear after <button class="linkbtn small" disabled={refreshing} onClick={refresh}>{refreshing ? "checking…" : "checking SimpleFIN"}</button>.
+          {s.snapshotAt ? `Account list from SimpleFIN, ${ago(s.snapshotAt)}.` : "Showing linked WMMA accounts; sync once to load balances from SimpleFIN."} New accounts at your bank appear after <button class="linkbtn small" disabled={refreshing} onClick={refresh}>{refreshing ? "checking…" : "checking SimpleFIN"}</button>. Institution not supported? <a href="#/accounts?add=manual">Add the account by hand</a>.
         </div>
         {linking && (
           <SimplefinLinkSheet
