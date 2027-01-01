@@ -5,12 +5,15 @@
  */
 import * as M from "../money";
 import type { Money } from "../money";
+import { formatShares, type Shares } from "../shares";
 
 export type Tags = Readonly<Record<string, string>>;
 
 export interface Posting {
   readonly account: string;
   readonly amount: Money;
+  /** Shares this posting moves; `amount` is then their total cost (zero: no cost recorded). */
+  readonly shares?: Shares;
   /** Posting-level tags, e.g. `entity` for inter-entity transfers (SPEC §13.1). */
   readonly tags?: Tags;
 }
@@ -103,6 +106,15 @@ export function validatePostings(postings: readonly Posting[]): void {
   }
   const total = M.sum(postings.map((p) => p.amount));
   if (!M.isZero(total)) fail(`transaction does not balance (off by ${M.format(total)})`);
+  // Shares with a cost balance in dollars; shares without one must balance among themselves.
+  const loose = new Map<string, bigint>();
+  for (const { shares, amount } of postings) {
+    if (!shares) continue;
+    if (!/^[A-Z][A-Z0-9.]*$/.test(shares.symbol)) fail(`invalid ticker ${JSON.stringify(shares.symbol)}`);
+    if (M.isZero(amount)) loose.set(shares.symbol, (loose.get(shares.symbol) ?? 0n) + shares.units);
+    else if (M.isNegative(amount) || shares.units <= 0n) fail("shares with a cost must be a purchase");
+  }
+  for (const [symbol, units] of loose) if (units !== 0n) fail(`transaction does not balance (off by ${formatShares(units)} ${symbol})`);
 }
 
 function orderedTagEntries(tags: Tags): Array<[string, string]> {
@@ -145,10 +157,13 @@ export function formatTransaction(t: Transaction): string {
   return [...lines, ...postingLines(t.postings)].join("\n") + "\n";
 }
 
+const journalAmount = ({ amount, shares }: Posting): string =>
+  shares ? `${formatShares(shares.units)} "${shares.symbol}"${M.isZero(amount) ? "" : ` @@ ${M.toJournal(amount)}`}` : M.toJournal(amount);
+
 /** The indented lines under a transaction's header. */
 export function postingLines(postings: readonly Posting[]): string[] {
   const width = Math.max(...postings.map((p) => p.account.length));
-  const amounts = postings.map((p) => M.toJournal(p.amount));
+  const amounts = postings.map(journalAmount);
   const amtWidth = Math.max(...amounts.map((a) => a.length));
   return postings.map((p, i) => {
     const line = `    ${p.account.padEnd(width)}  ${amounts[i]!.padStart(amtWidth)}`;

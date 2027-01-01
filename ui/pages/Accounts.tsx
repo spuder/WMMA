@@ -17,13 +17,15 @@ const ASSET_KINDS = ["vehicle", "real_estate", "other_asset"];
 
 /** Hand-entered investment values older than this get a reminder. */
 export const STALE_VALUE_DAYS = 35;
+/** Share counts only drift by reinvested dividends, usually quarterly. */
+export const STALE_SHARES_DAYS = 100;
 
 /** Days since an investment's value was entered by hand; null when that doesn't apply (synced, closed, never valued). */
 export function valueAge(a: { kind: string; status: string; simplefin_id?: string | null; value_as_of?: string | null }, now = today()): number | null {
   if (a.kind !== "investment" || a.status !== "open" || a.simplefin_id || !a.value_as_of) return null;
   return Math.max(0, Math.round((Date.parse(now) - Date.parse(a.value_as_of)) / 86_400_000));
 }
-export const isStale = (a: Parameters<typeof valueAge>[0], now = today()) => (valueAge(a, now) ?? 0) > STALE_VALUE_DAYS;
+export const isStale = (a: Parameters<typeof valueAge>[0] & { holdings?: unknown[] | null }, now = today()) => (valueAge(a, now) ?? 0) > (a.holdings ? STALE_SHARES_DAYS : STALE_VALUE_DAYS);
 const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 /** Editable asset details as form strings (numbers are validated by the server). */
@@ -171,7 +173,7 @@ export function Accounts() {
   const { entities, entity, reloadEntities } = useApp();
   const accts = useApi<{ accounts: any[] }>("/accounts");
   const all = useApi<{ entities: any[] }>("/entities?status=all");
-  const [sheet, setSheet] = useState<null | "entity" | "account" | { valuation: any } | { contribution: any } | { website: any } | { archive: any } | { color: any } | { asset: any }>(null);
+  const [sheet, setSheet] = useState<null | "entity" | "account" | { valuation: any } | { contribution: any } | { shares: any } | { website: any } | { archive: any } | { color: any } | { asset: any }>(null);
   const [, query] = useRoute();
   const manual = query.get("add") === "manual";
   useEffect(() => {
@@ -279,10 +281,16 @@ export function Accounts() {
                           </div>
                         );
                       })()}
+                      {a.holdings?.map((h: any) => (
+                        <div class="small" style={{ marginTop: 1 }}>
+                          <strong class="num">{Number(h.shares).toLocaleString(undefined, { maximumFractionDigits: 8 })} {h.symbol}</strong>
+                          <span class="muted"> · {h.price === null ? "no price found, showing what was paid" : `${money(Math.round(h.price * 100))} a share, ${shortDate(h.price_as_of)}`}</span>
+                        </div>
+                      ))}
                       {a.kind === "investment" && (
                         <div class="small muted" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
                           <span>Contributed {money(a.contributed_cents ?? 0)}</span>
-                          {valueAge(a) !== null && (isStale(a) ? <span class="pill warn" title={`Value entered ${shortDate(a.value_as_of)}`}>{valueAge(a)} days old</span> : <span>Value as of {shortDate(a.value_as_of)}</span>)}
+                          {valueAge(a) !== null && (isStale(a) ? <span class="pill warn" title={`${a.holdings ? "Shares" : "Value"} entered ${shortDate(a.value_as_of)}`}>{valueAge(a)} days old</span> : <span>{a.holdings ? "Shares" : "Value"} as of {shortDate(a.value_as_of)}</span>)}
                           {a.website_url ? (
                             <>
                               <a href={a.website_url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-text)" }}>Investment website ↗</a>
@@ -295,8 +303,9 @@ export function Accounts() {
                       )}
                     </div>
                     <div class="stack" style={{ gap: 2, alignItems: "flex-end" }}>
-                      {a.kind === "investment" && <span class="muted tiny">Current value</span>}
+                      {a.kind === "investment" && <span class="muted tiny">{a.holdings ? "Approx. value" : "Current value"}</span>}
                       <span class={`num ${a.balance_cents < 0 ? "out" : ""}`} style={{ fontWeight: 650 }}>
+                        {a.holdings?.some((h: any) => h.price !== null) && "≈ "}
                         {a.balance}
                       </span>
                       {a.kind === "investment" && (
@@ -305,8 +314,8 @@ export function Accounts() {
                         </button>
                       )}
                       {["investment", "vehicle", "real_estate", "other_asset"].includes(a.kind) && (
-                        <button class="btn ghost small" style={{ height: 24, padding: "0 4px", color: "var(--accent-text)" }} onClick={() => setSheet({ valuation: a })}>
-                          Update value
+                        <button class="btn ghost small" style={{ height: 24, padding: "0 4px", color: "var(--accent-text)" }} onClick={() => setSheet(a.holdings ? { shares: a } : { valuation: a })}>
+                          {a.holdings ? "Update shares" : "Update value"}
                         </button>
                       )}
                       {ASSET_KINDS.includes(a.kind) && (
@@ -346,6 +355,18 @@ export function Accounts() {
         <Sheet open onClose={() => setSheet(null)} title={`Value of ${sheet.valuation.name}`}>
           <Valuation
             account={sheet.valuation}
+            onShares={() => setSheet({ shares: sheet.valuation })}
+            onDone={() => {
+              setSheet(null);
+              reload();
+            }}
+          />
+        </Sheet>
+      )}
+      {sheet && typeof sheet === "object" && "shares" in sheet && (
+        <Sheet open onClose={() => setSheet(null)} title={`Shares in ${sheet.shares.name}`}>
+          <ShareCount
+            account={sheet.shares}
             onDone={() => {
               setSheet(null);
               reload();
@@ -471,8 +492,8 @@ function ColorPicker({ value, onChoose }: { value: string; onChoose: (color: str
 }
 
 /** Ready-made settings for accounts no bank feed reaches. */
-const PRESETS: Record<string, { label: string; name: string; websiteUrl: string }> = {
-  trump: { label: "Trump Account (child's 530A account)", name: "Trump Account", websiteUrl: "https://trumpaccount.com/" },
+const PRESETS: Record<string, { label: string; name: string; websiteUrl: string; symbol: string }> = {
+  trump: { label: "Trump Account (child's 530A account)", name: "Trump Account", websiteUrl: "https://trumpaccount.com/", symbol: "SPYM" },
 };
 
 function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boolean; onDone: () => void }) {
@@ -484,7 +505,12 @@ function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boo
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [details, setDetails] = useState<DetailsForm>({});
   const [value, setValue] = useState("");
+  const [inShares, setInShares] = useState(false);
+  const [symbol, setSymbol] = useState("");
+  const [shares, setShares] = useState("");
+  const [paid, setPaid] = useState("");
   const [loan, setLoan] = useState("");
+  const useShares = kind === "investment" && inShares;
   const isAsset = ASSET_KINDS.includes(kind);
   const autoName = kind === "vehicle" ? vehicleTitle(details) : "";
   const finalName = name.trim() || autoName;
@@ -507,7 +533,8 @@ function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boo
           ...(kind === "investment" && websiteUrl.trim() ? { websiteUrl: websiteUrl.trim() } : {}),
           ...(assetDetails ? { details: assetDetails } : {}),
           ...(isAsset && loan ? { linkedLoan: loan } : {}),
-          ...((isAsset || kind === "investment") && value.trim() ? { value: { value: value.replace(/[$,]/g, "").trim(), date: today() } } : {}),
+          ...(useShares && shares.trim() ? { holding: { symbol, shares, date: today(), ...(paid.trim() ? { paid: paid.replace(/[$,]/g, "").trim() } : {}) } } : {}),
+          ...((isAsset || kind === "investment") && !useShares && value.trim() ? { value: { value: value.replace(/[$,]/g, "").trim(), date: today() } } : {}),
         },
       });
       toast(`${finalName} added`);
@@ -522,13 +549,15 @@ function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boo
     // Replace only what the last preset filled in, never something typed.
     if (!name.trim() || name === old?.name) setName(next?.name ?? "");
     if (!websiteUrl.trim() || websiteUrl === old?.websiteUrl) setWebsiteUrl(next?.websiteUrl ?? "");
+    if (!symbol.trim() || symbol === old?.symbol) setSymbol(next?.symbol ?? "");
+    if (next) setInShares(true);
     setPreset(key);
   };
   return (
     <div class="stack">
       {manual && (
         <div class="muted small">
-          For an account SimpleFIN can't reach. Investments: enter the value now and update it about once a month. Cash and cards: add the account, then upload its statements under Imports.
+          For an account SimpleFIN can't reach. Investments: enter the shares or the value now and update it now and then. Cash and cards: add the account, then upload its statements under Imports.
         </div>
       )}
       <div class="field">
@@ -557,7 +586,26 @@ function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boo
         </div>
       )}
       {isAsset && <AssetFields kind={kind} form={details} onChange={setDetails} />}
-      {(isAsset || kind === "investment") && (
+      {kind === "investment" && (
+        <div class="field">
+          <label>Track it in</label>
+          <select class="input" value={inShares ? "shares" : "dollars"} onChange={(e) => setInShares((e.target as HTMLSelectElement).value === "shares")}>
+            <option value="dollars">Dollars: I'll update its value</option>
+            <option value="shares">Shares: estimate its value from today's price</option>
+          </select>
+        </div>
+      )}
+      {useShares && (
+        <>
+          <SharesFields symbol={symbol} shares={shares} onSymbol={setSymbol} onShares={setShares} />
+          <div class="field">
+            <label>Put in so far (optional)</label>
+            <input class="input num" inputMode="decimal" value={paid} onInput={(e) => setPaid((e.target as HTMLInputElement).value)} placeholder="1000.00" />
+            <div class="muted small">All the money paid in up to now, by anyone. Leave it empty to start from today's estimate.</div>
+          </div>
+        </>
+      )}
+      {(isAsset || kind === "investment") && !useShares && (
         <div class="field">
           <label>Current value</label>
           <input class="input num" inputMode="decimal" value={value} onInput={(e) => setValue((e.target as HTMLInputElement).value)} placeholder="0.00" />
@@ -591,14 +639,60 @@ function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boo
           <div class="muted small">No {ownerType} profile yet. Add one with “+ Add business” before creating this account.</div>
         )}
       </div>
-      <button class="btn primary block" disabled={!finalName || !ent || matchingEntities.length === 0} onClick={save}>
+      <button class="btn primary block" disabled={!finalName || !ent || matchingEntities.length === 0 || (useShares && (shares.trim() || paid.trim() ? !shares.trim() || !symbol.trim() : false))} onClick={save}>
         Add account
       </button>
     </div>
   );
 }
 
-function Valuation({ account, onDone }: { account: any; onDone: () => void }) {
+function SharesFields({ symbol, shares, onSymbol, onShares, sharesLabel = "Number of shares" }: { symbol: string; shares: string; onSymbol: (v: string) => void; onShares: (v: string) => void; sharesLabel?: string }) {
+  return (
+    <div class="asset-grid">
+      <div class="field">
+        <label>Ticker</label>
+        <input class="input" style={{ textTransform: "uppercase" }} value={symbol} onInput={(e) => onSymbol((e.target as HTMLInputElement).value)} placeholder="SPYM" autoComplete="off" />
+      </div>
+      <div class="field">
+        <label>{sharesLabel}</label>
+        <input class="input num" inputMode="decimal" value={shares} onInput={(e) => onShares((e.target as HTMLInputElement).value)} placeholder="12.5" />
+      </div>
+    </div>
+  );
+}
+
+function ShareCount({ account, onDone }: { account: any; onDone: () => void }) {
+  const first = account.holdings?.[0];
+  const [symbol, setSymbol] = useState<string>(first?.symbol ?? "");
+  const [shares, setShares] = useState<string>(first?.shares ?? "");
+  const [date, setDate] = useState(today());
+  const save = async () => {
+    try {
+      const r = await api<{ symbol: string; shares: string; price: number | null }>("/shares", { body: { account: account.slug, symbol, shares, date } });
+      toast(r.price === null ? `Saved, but no price was found for ${r.symbol}. Check the ticker.` : `${account.name}: ${r.shares} ${r.symbol}`);
+      onDone();
+    } catch (e) {
+      toast((e as Error).message);
+    }
+  };
+  return (
+    <div class="stack">
+      <SharesFields symbol={symbol} shares={shares} onSymbol={setSymbol} onShares={setShares} />
+      <div class="field">
+        <label>As of</label>
+        <input class="input" type="date" value={date} onInput={(e) => setDate((e.target as HTMLInputElement).value)} />
+      </div>
+      <div class="muted small">
+        {account.holdings ? "Enter the total shown on your statement. Reinvested dividends are included that way." : "From now on WMMA keeps the number of shares and estimates the value from today's price. The value you entered stays as what the shares cost."}
+      </div>
+      <button class="btn primary block" disabled={!symbol.trim() || !shares.trim()} onClick={save}>
+        Save shares
+      </button>
+    </div>
+  );
+}
+
+function Valuation({ account, onShares, onDone }: { account: any; onShares: () => void; onDone: () => void }) {
   const [value, setValue] = useState((account.balance_cents / 100).toFixed(2));
   const [date, setDate] = useState(today());
   const [mileage, setMileage] = useState("");
@@ -631,6 +725,11 @@ function Valuation({ account, onDone }: { account: any; onDone: () => void }) {
       <button class="btn primary block" onClick={save}>
         Save value
       </button>
+      {account.kind === "investment" && !account.simplefin_id && (
+        <button class="btn ghost block" onClick={onShares}>
+          Track in shares instead
+        </button>
+      )}
     </div>
   );
 }
@@ -652,9 +751,11 @@ function InvestmentContribution({ account, accounts, onDone }: { account: any; a
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(today());
   const [memo, setMemo] = useState("");
+  const [symbol, setSymbol] = useState<string>(account.holdings?.[0]?.symbol ?? "");
+  const [shares, setShares] = useState("");
   const save = async () => {
     try {
-      const rest = { amount: amount.replace(/[$,]/g, "").trim(), date, ...(memo.trim() ? { memo: memo.trim() } : {}) };
+      const rest = { amount: amount.replace(/[$,]/g, "").trim(), date, ...(account.holdings ? { symbol, shares } : {}), ...(memo.trim() ? { memo: memo.trim() } : {}) };
       if (outside) await api("/contributions", { body: { account: account.slug, contributor, ...rest } });
       else await api("/transfers", { body: { from, to: account.slug, ...rest } });
       toast(`Contribution to ${account.name} recorded`);
@@ -685,16 +786,17 @@ function InvestmentContribution({ account, accounts, onDone }: { account: any; a
         <label>Amount invested</label>
         <input class="input num" inputMode="decimal" value={amount} onInput={(e) => setAmount((e.target as HTMLInputElement).value)} placeholder="100.00" />
       </div>
+      {account.holdings && <SharesFields symbol={symbol} shares={shares} onSymbol={setSymbol} onShares={setShares} sharesLabel="Shares it bought" />}
       <div class="field">
         <label>Date</label>
         <input class="input" type="date" value={date} onInput={(e) => setDate((e.target as HTMLInputElement).value)} />
-        {account.value_as_of && date < account.value_as_of && <div class="muted small">This is before the value you entered for {shortDate(account.value_as_of)}. That value stays the same; this amount moves from gain to contributions.</div>}
+        {account.value_as_of && date < account.value_as_of && <div class="muted small">{account.holdings ? `This is before the share count you entered for ${shortDate(account.value_as_of)}. That count stays the same.` : `This is before the value you entered for ${shortDate(account.value_as_of)}. That value stays the same; this amount moves from gain to contributions.`}</div>}
       </div>
       <div class="field">
         <label>Note (optional)</label>
         <input class="input" value={memo} onInput={(e) => setMemo((e.target as HTMLInputElement).value)} placeholder="Monthly contribution" />
       </div>
-      <button class="btn primary block" disabled={!from || !amount.trim()} onClick={save}>Record contribution</button>
+      <button class="btn primary block" disabled={!from || !amount.trim() || (account.holdings && (!symbol.trim() || !shares.trim()))} onClick={save}>Record contribution</button>
     </div>
   );
 }

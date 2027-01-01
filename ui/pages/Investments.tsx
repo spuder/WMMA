@@ -4,7 +4,7 @@ import { businessStyle, go, useApp } from "../app";
 import { Chart, type Theme } from "../components/chart";
 import { axis, Donut, Kpis, periodLabel, qs, Seg, signed, type Slice, Spark, useStored, valueAxis, ReportFilters, useScope } from "../components/report-kit";
 import { ErrorBox, Loading } from "../components/ui";
-import { isStale, STALE_VALUE_DAYS } from "./Accounts";
+import { isStale } from "./Accounts";
 import { type AccountSeries, type Span, SPANS, spanRange, trimLeading } from "./NetWorth";
 
 const sum = (xs: number[]) => xs.reduce((a, b) => a + b, 0);
@@ -91,7 +91,7 @@ export function Investments() {
         <>
           {stale.length > 0 && (
             <div class="card small">
-              <strong>{stale.map((a) => a.name).join(", ")}</strong>: value is more than {STALE_VALUE_DAYS} days old. <a href="#/accounts" style={{ color: "var(--accent-text)", fontWeight: 650 }}>Update it under Accounts</a>.
+              <strong>{stale.map((a) => a.name).join(", ")}</strong>: last updated a while ago. <a href="#/accounts" style={{ color: "var(--accent-text)", fontWeight: 650 }}>Update under Accounts</a>.
             </div>
           )}
           <Kpis

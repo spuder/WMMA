@@ -4,6 +4,7 @@ import * as M from "../money";
 import type { Money } from "../money";
 import { accountSegment, KIND_PREFIX, slugify, uniqueSlug } from "../naming";
 import { ServiceError, type ServiceContext } from "./context";
+import { holdingsView } from "./holdings";
 import { accountLogo, logoStatus } from "./logos";
 
 export interface AccountRow {
@@ -120,9 +121,12 @@ export async function listAccountsWithBalances(ctx: ServiceContext) {
   const valued = new Map(
     (ctx.db.query("SELECT account_slug, MAX(as_of) AS as_of FROM balance_snapshots WHERE source = 'valuation' GROUP BY account_slug").all() as Array<{ account_slug: string; as_of: string }>).map((r) => [r.account_slug, r.as_of]),
   );
+  const held = holdingsView(ctx, txns);
   const withStatus = logoStatus(ctx);
   return listAccounts(ctx).map((a) => {
-    const b = balances.get(a.hledger_account) ?? M.ZERO;
+    const h = held.get(a.hledger_account);
+    // Share accounts show today's estimate; the ledger only knows what the shares cost.
+    const b = h && h.worthCents !== null ? M.cents(h.worthCents) : (balances.get(a.hledger_account) ?? M.ZERO);
     const contributed = contributions.get(a.hledger_account) ?? M.ZERO;
     let details: unknown = null;
     try {
@@ -130,6 +134,12 @@ export async function listAccountsWithBalances(ctx: ServiceContext) {
     } catch {
       // unreadable details are reported as none
     }
-    return { ...a, details, logo: withStatus(accountLogo(a)), balance_cents: M.toCents(b), balance: M.format(b), contributed_cents: M.toCents(contributed), /** Date of the last value entered by hand, if any. */ value_as_of: valued.get(a.slug) ?? null };
+    return { ...a, details, logo: withStatus(accountLogo(a)), balance_cents: M.toCents(b), balance: M.format(b), contributed_cents: M.toCents(contributed),
+      /** Date of the last value (or share count) entered by hand, if any. */
+      value_as_of: h?.asOf ?? valued.get(a.slug) ?? null,
+      /** Shares held, for accounts tracked that way; `balance` is then an estimate, unless a price is missing (then it is cost). */
+      holdings: h?.holdings ?? null,
+      cost_cents: h?.ledgerCents ?? null,
+    };
   });
 }

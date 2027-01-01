@@ -6,7 +6,7 @@ import { FORM_TAG, TEMPLATES } from "../templates";
 import { createAccount, getAccount, getEntity, listAccounts, type AccountRow, type EntityRow } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
 import { checkedAssetDetails, checkedLinkedLoan, isPhysicalAsset, type AssetDetails } from "./assets";
-import { recordValuation } from "./ledger";
+import { checkHolding, hasValue, recordContribution, recordShares, recordValuation } from "./ledger";
 import { normalizeDomain } from "./logos";
 
 export function listEntities(ctx: ServiceContext, status: "active" | "archived" | "all" = "active"): EntityRow[] {
@@ -119,6 +119,8 @@ export async function addAccount(
     linkedLoan?: string | null;
     /** Opening value for an asset, recorded as a valuation. */
     value?: { value: unknown; date?: unknown };
+    /** Opening share count, for investments tracked in shares; `paid` is what was put in for them, if known. */
+    holding?: { symbol: unknown; shares: unknown; paid?: unknown; date?: unknown };
   },
 ): Promise<AccountRow> {
   if (!input.name?.trim()) throw new ServiceError("name is required");
@@ -127,6 +129,12 @@ export async function addAccount(
   const linkedLoan = checkedLinkedLoan(ctx, null, input.kind, input.linkedLoan);
   if (input.value !== undefined && !isPhysicalAsset(input.kind) && input.kind !== "investment") {
     throw new ServiceError("an opening value is only for investment, vehicle, real estate and other asset accounts");
+  }
+  const holding = input.holding && { ...input.holding, date: input.holding.date ?? new Date().toISOString().slice(0, 10) };
+  if (holding) {
+    if (input.kind !== "investment") throw new ServiceError("shares are for investment accounts");
+    if (input.value !== undefined) throw new ServiceError("give a value or a share count, not both");
+    checkHolding(holding);
   }
   const entity = getEntity(ctx, input.entity);
   if (!entity) throw new ServiceError(`unknown entity ${JSON.stringify(input.entity)}`, 404);
@@ -141,6 +149,11 @@ export async function addAccount(
   await ctx.audit.append({ actor, operation: "account.add", inputs: input, before: null, after: account });
   if (input.value !== undefined) {
     await recordValuation(ctx, actor, { account: account.slug, date: input.value.date ?? new Date().toISOString().slice(0, 10), value: input.value.value });
+  }
+  if (holding) {
+    const { symbol, shares, date, paid } = holding;
+    if (hasValue(paid)) await recordContribution(ctx, actor, { account: account.slug, amount: paid, date, symbol, shares });
+    else await recordShares(ctx, actor, { account: account.slug, symbol, shares, date });
   }
   return account;
 }

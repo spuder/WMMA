@@ -21,7 +21,7 @@ import {
 import { SimplefinError } from "./importers/simplefin";
 import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds, undoReview } from "./services/categorize";
 import { addAccount, addEntity, listEntities, updateAccount, updateEntity } from "./services/entities";
-import { listBudgets, recordContribution, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
+import { listBudgets, recordContribution, recordShares, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
 import { setOpeningBalance } from "./services/opening-balances";
 import { budgetHistory, budgetReport, pnl } from "./services/reports";
 import { importReiHub } from "./services/bank-imports";
@@ -390,6 +390,8 @@ Object.assign(routes, {
     if (b.websiteUrl !== undefined && b.websiteUrl !== null && typeof b.websiteUrl !== "string") bad("websiteUrl must be a string or null");
     if (b.linkedLoan !== undefined && b.linkedLoan !== null && typeof b.linkedLoan !== "string") bad("linkedLoan must be a string or null");
     if (b.value !== undefined && (typeof b.value !== "object" || b.value === null)) bad("value must be { value, date? }");
+    if (b.holding !== undefined && (typeof b.holding !== "object" || b.holding === null)) bad("holding must be { symbol, shares, paid?, date? }");
+    const holding = b.holding as { symbol?: unknown; shares?: unknown; paid?: unknown; date?: unknown } | undefined;
     const value = b.value as { value?: unknown; date?: unknown } | undefined;
     return Response.json(
       await addAccount(ctx, identity.login, {
@@ -400,6 +402,7 @@ Object.assign(routes, {
         ...(b.details !== undefined ? { details: b.details } : {}),
         ...(b.linkedLoan !== undefined ? { linkedLoan: b.linkedLoan as string | null } : {}),
         ...(value ? { value: { value: value.value, ...(value.date !== undefined ? { date: value.date } : {}) } } : {}),
+        ...(holding ? { holding: { symbol: holding.symbol, shares: holding.shares, paid: holding.paid, date: holding.date } } : {}),
       }),
       { status: 201 },
     );
@@ -432,16 +435,20 @@ Object.assign(routes, {
   "POST /api/v1/transfers": async (req, identity, ctx) => {
     const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
     return Response.json(
-      await recordTransfer(ctx, identity.login, { from: str(b.from, "from"), to: str(b.to, "to"), amount: b.amount, date: b.date, ...(typeof b.memo === "string" ? { memo: b.memo } : {}) }),
+      await recordTransfer(ctx, identity.login, { from: str(b.from, "from"), to: str(b.to, "to"), amount: b.amount, date: b.date, symbol: b.symbol, shares: b.shares, ...(typeof b.memo === "string" ? { memo: b.memo } : {}) }),
       { status: 201 },
     );
   },
   "POST /api/v1/contributions": async (req, identity, ctx) => {
     const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
     return Response.json(
-      await recordContribution(ctx, identity.login, { account: str(b.account, "account"), amount: b.amount, date: b.date, contributor: b.contributor, ...(typeof b.memo === "string" ? { memo: b.memo } : {}) }),
+      await recordContribution(ctx, identity.login, { account: str(b.account, "account"), amount: b.amount, date: b.date, contributor: b.contributor, symbol: b.symbol, shares: b.shares, ...(typeof b.memo === "string" ? { memo: b.memo } : {}) }),
       { status: 201 },
     );
+  },
+  "POST /api/v1/shares": async (req, identity, ctx) => {
+    const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;
+    return Response.json(await recordShares(ctx, identity.login, { account: str(b.account, "account"), symbol: b.symbol, shares: b.shares, date: b.date }), { status: 201 });
   },
   "POST /api/v1/valuations": async (req, identity, ctx) => {
     const b = ((await jsonBody(req)) ?? {}) as Record<string, unknown>;

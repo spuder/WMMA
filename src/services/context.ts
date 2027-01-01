@@ -19,6 +19,8 @@ export interface ServiceContext {
   secrets?: SecretStore;
   /** Outbound fetch for merchant logos; tests replace it. Defaults to a public-hosts-only fetch. */
   logoFetcher?: LogoFetcher;
+  /** Outbound fetch for share prices; tests replace it. */
+  priceFetch?: typeof fetch;
 }
 
 export class ServiceError extends Error {

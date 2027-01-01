@@ -187,15 +187,18 @@ wmma report pnl --entity acme-llc --from 2026-01-01 --to 2026-12-31
 wmma transfer acme-checking personal-checking 1000.00 2026-03-15 owner draw
 wmma valuation house 2026-06-30 410000.00
 wmma contribution kids-account 1000.00 2026-07-04 government   # money from outside WMMA into an investment
+wmma shares kids-account SPYM 12.5 2026-09-30                 # how many shares an investment holds
 wmma import reihub /data/reihub.csv --account rental-checking
 wmma import ynab-api --include-budgets           # or: import ynab-csv register.csv --plan-file plan.csv
 ```
 
-REST: `GET|POST /entities`, `PATCH /entities/:slug`, `POST /accounts`, `PATCH /accounts/:slug`, `GET|PUT /budgets`, `POST /transfers`, `POST /contributions`, `POST /valuations`, `GET /reports/pnl`, `GET /reports/budget`; REI Hub via `POST /imports` with `type=reihub` (options: `account`, `accountMap`, `properties`, `defaultEntity`, `columns`, `invertAmount`).
+REST: `GET|POST /entities`, `PATCH /entities/:slug`, `POST /accounts`, `PATCH /accounts/:slug`, `GET|PUT /budgets`, `POST /transfers`, `POST /contributions`, `POST /shares`, `POST /valuations`, `GET /reports/pnl`, `GET /reports/budget`; REI Hub via `POST /imports` with `type=reihub` (options: `account`, `accountMap`, `properties`, `defaultEntity`, `columns`, `invertAmount`).
 
 ### Accounts SimpleFIN can't reach
 
 Add the account under **Accounts** as an investment, with its current value, then use **Update value** every month or so (WMMA shows a reminder after 35 days). **Record contribution** takes money from a cash account, or from outside WMMA for gifts and employer or government deposits; neither counts as income or market gain. An entry dated before a value you already recorded leaves that value as it was.
+
+An investment can be tracked in **shares** instead of dollars: choose it when adding the account, or use **Update value → Track in shares instead**. The ledger then holds the number of shares and what they cost. The value shown is an estimate from the latest price and is not recorded: past months show cost, the current month shows the estimate. Enter the shares each contribution bought, and use **Update shares** with the total on a statement to pick up reinvested dividends. If the price can't be found, the account shows its cost. Prices are looked up about once a day from Yahoo Finance (an unofficial source; only the ticker is sent), and only when an account holds shares. Moving money out of a share account and accounts synced by SimpleFIN are not supported.
 
 ## AI access (MCP)
 
@@ -206,14 +209,14 @@ claude mcp add --transport http wmma https://wmma.<your-tailnet>.ts.net/mcp
 ```
 
 Read tools: `list_entities`, `list_accounts`, `search_transactions`, `get_pnl`, `get_cashflow`, `get_budget_vs_actual`, `get_net_worth`, `get_spending_by_category`, `get_review_queue`, `list_payees_missing_logos`.
-Write tools: `categorize_transaction`, `set_entity`, `split_transaction`, `create_rule`, `update_mapping`, `set_budget`, `record_valuation`, `record_transfer`, `record_contribution`, `run_simplefin_sync`, `set_payee_logo`, `fetch_logos`. Every call is recorded in `audit.log`.
+Write tools: `categorize_transaction`, `set_entity`, `split_transaction`, `create_rule`, `update_mapping`, `set_budget`, `record_valuation`, `record_transfer`, `record_contribution`, `record_shares`, `run_simplefin_sync`, `set_payee_logo`, `fetch_logos`. Every call is recorded in `audit.log`.
 
 ## REST API (`/api/v1`)
 
 | | |
 | --- | --- |
 | Entities & accounts | `GET/POST /entities`, `PATCH /entities/:slug`, `GET/POST /accounts`, `PATCH /accounts/:slug`, `POST /accounts/:slug/opening-balance` |
-| Transactions | `GET /transactions?from&to&account&entity&category&text&limit&offset`, `PATCH /transactions/:id` (`category`, `entity`, `memo`), `POST /transactions/:id/split`, `POST /transfers`, `POST /contributions`, `POST /valuations` |
+| Transactions | `GET /transactions?from&to&account&entity&category&text&limit&offset`, `PATCH /transactions/:id` (`category`, `entity`, `memo`), `POST /transactions/:id/split`, `POST /transfers`, `POST /contributions`, `POST /shares`, `POST /valuations` |
 | Categorization | `GET /review`, `POST /review/:id`, `POST /review/:id/undo`, `GET/POST /rules`, `GET/PUT /mappings` (`apply: true` regenerates), `POST /categorize` |
 | Imports | `POST /imports` (multipart: `ynab-csv`, `qfx`, `csv`, `reihub`), `POST /imports/ynab-api`, `POST /sync/simplefin`, `GET /import-runs`, `GET/PUT /csv-profiles[/:name]`, `GET /duplicates`, `POST /duplicates/:id` |
 | Recurring | `POST /recurring/assign` `{key, entity, future?}`: tag every transaction in a recurring series (key from `/reports/recurring`) with a business; by default also adds a rule so future charges get it |
