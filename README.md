@@ -94,6 +94,10 @@ encrypted using a generated key in a separate persistent Docker volume. After
 connecting, open **Imports**, switch on the accounts to sync and select **Sync
 now**. New bank accounts are created automatically on the first sync; review them
 under **Accounts**.
+SimpleFIN only provides the last 90 days, so WMMA adds an opening balance for
+everything before that. If an account also holds statements, YNAB or manual
+entries, WMMA shows the difference after a sync and lets you add it yourself
+(also `wmma opening-balance <account-slug>`).
 Back up the `wmma-secret-key` volume along with `wmma-data`; the encrypted
 credentials cannot be recovered without it. `WMMA_SECRET_KEY` remains available
 only to migrate secrets from older deployments.
@@ -119,7 +123,7 @@ Open `https://wmma.<your-tailnet>.ts.net` on your phone or computer (add it to y
 - **Home**: one month at a time (← / → to move), built from widgets you can hide, reorder and resize: insights, income / spending / savings, spending pace against last month and your usual month, where it went, net worth, income vs spending, what changed, a day-by-day heat map, upcoming bills, money flow, budget, top merchants, businesses and recent activity
 - **Budget**: Overview shows one month by itself: what is left, the last six months, and categories sorted by what needs attention; tap one to change its limit or see its transactions, or build limits from your usual spending. Table keeps planned / actual / remaining with rollover
 - **Click any number**: slices, bars, days, Sankey ribbons and totals open a drawer with that slice's transactions, 12-month history and breakdown. Drill further from there, step to another month, or recategorize in place; Back steps out one level
-- **Review**: the swipe game. Jev's top pick starts out selected; tap another suggestion to select it instead. Swipe right (or Accept) to apply the selected one, left to decide later, or tap Other for the full category list (keyboard: → / ← / ↓). **Undo** (⌘Z / Ctrl+Z) steps back one card at a time, including any rule that swipe taught. Tick **Always** (or press A), on the card or in the category list, to make the choice a rule right away, for any amount or only this exact one. Otherwise the 3rd accept of a payee teaches a rule
+- **Review**: the swipe game. Jev's top pick starts out selected; tap another suggestion to select it instead. Swipe right (or Accept) to apply the selected one, left to decide later (the card comes back at the end and doesn't hold up the current milestone; tap the **Later** pill or press L to go back to these cards any time), or tap Other for the full category list (keyboard: → / ← / ↓). Tap a pill at the top (Later, Today, Week, … Year) to review only those cards, starting with the ones the shorter pills don't cover; tap it again, or All, for the whole queue. **Undo** (⌘Z / Ctrl+Z) steps back one card at a time, including any rule that swipe taught. Tick **Always** (or press A), on the card or in the category list, to make the choice a rule right away, for any amount or only this exact one. Otherwise the 3rd accept of a payee teaches a rule
 - **Activity**: search and filter transactions; tap one to change category, entity or memo, or split it
 - **Reports**: cash flow (bars or Sankey, optionally split by business), spending, income, trends (category by month), compare two periods, habits, year in review, and P&L. Save a report with its range, chart and filters to reopen it on any device
 - **Accounts**, **Imports** (upload QFX / bank CSV / YNAB CSV / REI Hub, sync SimpleFIN or YNAB, resolve possible duplicates), **Settings** (Jev key, appearance)
@@ -203,7 +207,7 @@ Write tools: `categorize_transaction`, `set_entity`, `split_transaction`, `creat
 
 | | |
 | --- | --- |
-| Entities & accounts | `GET/POST /entities`, `PATCH /entities/:slug`, `GET/POST /accounts`, `PATCH /accounts/:slug` |
+| Entities & accounts | `GET/POST /entities`, `PATCH /entities/:slug`, `GET/POST /accounts`, `PATCH /accounts/:slug`, `POST /accounts/:slug/opening-balance` |
 | Transactions | `GET /transactions?from&to&account&entity&category&text&limit&offset`, `PATCH /transactions/:id` (`category`, `entity`, `memo`), `POST /transactions/:id/split`, `POST /transfers`, `POST /valuations` |
 | Categorization | `GET /review`, `POST /review/:id`, `POST /review/:id/undo`, `GET/POST /rules`, `GET/PUT /mappings` (`apply: true` regenerates), `POST /categorize` |
 | Imports | `POST /imports` (multipart: `ynab-csv`, `qfx`, `csv`, `reihub`), `POST /imports/ynab-api`, `POST /sync/simplefin`, `GET /import-runs`, `GET/PUT /csv-profiles[/:name]`, `GET /duplicates`, `POST /duplicates/:id` |

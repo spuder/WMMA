@@ -14,8 +14,8 @@ export const SYNC_COOLDOWN_MS = 15 * 60_000;
 export const MAX_REQUESTS_24H = 12;
 const DAY_MS = 86_400_000;
 
-/** scheduled: the cron; sync: someone asked for one; accounts: refresh of the account list only. */
-export type SimplefinRequestKind = "scheduled" | "sync" | "accounts";
+/** scheduled: the cron; sync: someone asked for one; followup: a sync's second request, for older history; accounts: refresh of the account list only. */
+export type SimplefinRequestKind = "scheduled" | "sync" | "followup" | "accounts";
 export type SyncBlockReason = "cooldown" | "limit" | "paused";
 
 interface GuardState {

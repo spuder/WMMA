@@ -6,7 +6,7 @@ import * as M from "../money";
 import type { BankAccountData } from "./bank";
 
 export interface SimplefinAccountSet {
-  errlist?: Array<{ code: string; msg: string; account_id?: string }>;
+  errlist?: Array<{ code: string; msg: string; conn_id?: string; account_id?: string }>;
   errors?: string[];
   connections?: Array<{ conn_id: string; name: string; org_url?: string }>;
   accounts: Array<{
@@ -123,6 +123,17 @@ export function simplefinErrors(set: SimplefinAccountSet): string[] {
   const list = set.errlist ?? [];
   // The deprecated `errors` may repeat what `errlist` already says.
   return [...list.map((e) => `${e.code}: ${e.msg}`), ...(set.errors ?? []).filter((m) => !list.some((e) => e.msg === m))];
+}
+
+/**
+ * Accounts an error in the response is about: their transaction list may be cut
+ * short. General errors and warnings (quota, API use) don't name an account.
+ */
+export function incompleteAccounts(set: SimplefinAccountSet): Set<string> {
+  const errors = set.errlist ?? [];
+  return new Set(
+    set.accounts.filter((a) => errors.some((e) => e.account_id === a.id || (!e.account_id && e.conn_id !== undefined && e.conn_id === a.conn_id))).map((a) => a.id),
+  );
 }
 
 /** "www.examplebank.com" or "https://www.examplebank.com/" -> "examplebank.com". */

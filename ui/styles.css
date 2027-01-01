@@ -437,14 +437,16 @@ textarea.input { height: auto; padding: 10px 12px; }
 
 /* ---------- swipe game ---------- */
 .swipe-wrap { display: flex; flex-direction: column; align-items: center; gap: 18px; padding-top: 6px; }
-.deck { position: relative; width: 100%; max-width: 600px; height: clamp(440px, calc(100dvh - 300px), 680px); touch-action: pan-y; }
+/* The top card sets the deck's height: long text wraps and the card grows, rather than being cut off. */
+.deck { position: relative; display: grid; grid-template-columns: minmax(0, 1fr); width: 100%; max-width: 600px; min-height: clamp(440px, calc(100dvh - 300px), 680px); touch-action: pan-y; }
 .swipe-card {
-  position: absolute; inset: 0; display: flex; flex-direction: column;
+  position: relative; display: flex; flex-direction: column; min-width: 0;
   padding: 30px; border-radius: 28px; background: var(--surface); border: 1px solid var(--line); overflow: hidden;
   box-shadow: var(--shadow-card); user-select: none; -webkit-user-select: none; cursor: grab;
   will-change: transform; transition: transform 0.32s cubic-bezier(0.2, 0.9, 0.3, 1), opacity 0.32s;
 }
 .swipe-card.dragging { transition: none; cursor: grabbing; }
+.swipe-card:is(.behind, .behind2) { position: absolute; inset: 0; }
 .swipe-card.behind { transform: translateY(14px) scale(0.955); opacity: 0.75; pointer-events: none; box-shadow: var(--shadow-lg); }
 .swipe-card.behind2 { transform: translateY(26px) scale(0.91); opacity: 0.4; pointer-events: none; }
 .swipe-card .amt { font-family: var(--font-display); font-size: 58px; font-weight: 760; letter-spacing: -0.035em; line-height: 1; margin: 10px 0 10px; }
@@ -452,10 +454,10 @@ textarea.input { height: auto; padding: 10px 12px; }
 .review-payee { display: flex; align-items: center; gap: 12px; min-width: 0; }
 .review-payee > span { min-width: 0; overflow-wrap: anywhere; }
 .review-payee .avatar { width: 44px; height: 44px; font-size: 16px; }
-.swipe-card .facts { display: grid; grid-template-columns: auto 1fr; gap: 12px 18px; margin-top: 22px; font-size: 17px; }
+.swipe-card .facts { display: grid; grid-template-columns: auto 1fr; gap: 12px 18px; margin: 22px 0 14px; font-size: 17px; }
 .swipe-card .facts dt { color: var(--muted); }
 .swipe-card .facts { align-items: center; }
-.swipe-card .facts dd { margin: 0; font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.swipe-card .facts dd { margin: 0; font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
 .suggestion { margin-top: auto; }
 .jev-pick, .suggestion.none { padding: 20px; border: 1px solid transparent; border-radius: 20px; }
 /* Suggestions are a single choice: the pressed one is what Accept applies. */
@@ -475,22 +477,31 @@ textarea.input { height: auto; padding: 10px 12px; }
 .always .seg button { flex: 1; }
 .sheet .always { margin: 0 0 12px; }
 .suggestion .cat { font-size: 25px; font-weight: 750; letter-spacing: -0.015em; color: var(--ink); }
+.suggestion .cat .catname-text { white-space: normal; overflow-wrap: anywhere; }
 .suggestion.none { background: var(--surface-2); }
 @media (max-width: 699.98px) {
   .swipe-card { padding: 22px 20px; border-radius: 24px; }
   .swipe-card .amt { font-size: 46px; margin: 6px 0 6px; }
   .swipe-card .payee { font-size: 23px; }
   .swipe-card .facts { gap: 8px 14px; margin-top: 14px; font-size: 15px; }
-  .review-entity, .review-entity-select, .review-note { min-height: 40px; }
+  .swipe-card .facts .fact-note { grid-column: 1 / -1; }
+  .swipe-card .facts dt.fact-note { margin-bottom: -4px; }
+  .review-entity, .review-entity-select { min-height: 40px; }
   .jev-pick, .suggestion.none { padding: 14px 16px; border-radius: 18px; }
   .suggestion .cat { font-size: 21px; }
 }
 .conf { height: 6px; border-radius: 3px; background: color-mix(in srgb, var(--accent) 22%, transparent); overflow: hidden; margin-top: 10px; }
-.review-entity { display: inline-flex; align-items: center; gap: 9px; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
-.review-entity > svg { width: 18px; height: 18px; }
+.review-entity { display: inline-flex; align-items: center; gap: 9px; max-width: 100%; text-align: left; min-height: 44px; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 650; cursor: pointer; }
+.review-entity-name { min-width: 0; overflow-wrap: anywhere; }
+.review-entity > svg { flex: none; width: 18px; height: 18px; }
 .review-entity-select, .review-note { width: 100%; min-height: 44px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface-2); color: var(--ink); font: inherit; font-weight: 600; }
 .review-entity-select { border-color: var(--accent); }
-.review-note:focus { outline: none; border-color: var(--accent); }
+/* The copy of the text and the textarea share one grid cell, so the textarea is always as tall as its text. */
+.review-note-box { display: grid; grid-template-columns: minmax(0, 1fr); }
+.review-note-box::after { content: attr(data-text) " "; visibility: hidden; pointer-events: none; }
+.review-note-box > .review-note, .review-note-box::after { grid-area: 1 / 1; box-sizing: border-box; min-width: 0; min-height: 44px; padding: 9px 12px; border: 1px solid var(--line); font: inherit; font-weight: 600; line-height: 1.45; white-space: pre-wrap; overflow-wrap: anywhere; }
+.review-note-box > .review-note { height: 100%; margin: 0; resize: none; overflow: hidden; }
+.review-note-box > .review-note:focus { outline: none; border-color: var(--accent); }
 /* Alternatives to Jev's pick: one even row that scrolls sideways rather than wrapping. */
 .jev-options { display: flex; align-items: center; gap: 8px; margin: 14px -4px 0; padding: 2px 4px; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; }
 .jev-options::-webkit-scrollbar { display: none; }
@@ -662,16 +673,23 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 }
 @keyframes quest-flow { to { background-position: -200% 0; } }
 
-.milestones { display: flex; gap: 5px; overflow-x: auto; scrollbar-width: none; }
+/* The padding leaves room for the pills' tap areas, which overflow would clip. */
+.milestones { flex: 1; min-width: 0; display: flex; gap: 5px; margin: -9px 0; padding: 9px 0; overflow-x: auto; scrollbar-width: none; }
 .milestones::-webkit-scrollbar { display: none; }
 .ms {
-  display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; padding: 0 8px; border-radius: 999px;
+  position: relative; display: inline-flex; flex: none; align-items: center; gap: 4px; height: 24px; font-family: inherit; cursor: pointer; padding: 0 8px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 11.5px; font-weight: 700; white-space: nowrap;
 }
+.ms::after { content: ""; position: absolute; inset: -9px -3px; } /* finger-sized tap area */
+.ms:disabled { cursor: default; }
+.ms:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .ms-emoji { font-size: 12px; line-height: 1; filter: grayscale(1); opacity: 0.55; }
 .ms-now { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); }
 .ms-now .ms-emoji { filter: none; opacity: 1; }
 .ms-now .ms-label { color: var(--ink); }
+.ms-later { background: var(--warn-soft); border-color: transparent; color: var(--warn); }
+.ms-later .ms-emoji { filter: none; opacity: 1; }
+.ms-picked { border-color: currentColor; box-shadow: inset 0 0 0 1px currentColor; }
 .ms-cleared { border-color: transparent; background: color-mix(in srgb, var(--in) 14%, transparent); color: var(--in); animation: chip-pop 0.6s cubic-bezier(0.2, 0.9, 0.3, 1.7); }
 .ms-cleared .ms-emoji { filter: none; opacity: 1; }
 @keyframes chip-pop { 0% { transform: scale(0.6); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }

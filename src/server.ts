@@ -22,6 +22,7 @@ import { SimplefinError } from "./importers/simplefin";
 import { categorize, createRule, jevCategorizedIds, listReview, listRules, rerunJev, resolveReview, uncategorizedIds, undoReview } from "./services/categorize";
 import { addAccount, addEntity, listEntities, updateAccount, updateEntity } from "./services/entities";
 import { listBudgets, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
+import { setOpeningBalance } from "./services/opening-balances";
 import { budgetHistory, budgetReport, pnl } from "./services/reports";
 import { importReiHub } from "./services/bank-imports";
 import { handleMcp } from "./mcp";
@@ -416,6 +417,7 @@ Object.assign(routes, {
       }),
     );
   },
+  "POST /api/v1/accounts/:slug/opening-balance": async (_req, identity, ctx, params) => Response.json(await setOpeningBalance(ctx, identity.login, params["slug"]!)),
   "GET /api/v1/accounts/:slug/valuations": (_req, _id, ctx, params) => Response.json({ valuations: valuationHistory(ctx, params["slug"]!) }),
   "GET /api/v1/vin/:vin": async (_req, _id, _ctx, params) => Response.json(await decodeVin(params["vin"]!)),
   "GET /api/v1/budgets": async (req, _id, ctx) => {
