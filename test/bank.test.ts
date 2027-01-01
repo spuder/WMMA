@@ -18,6 +18,7 @@ import { existingEntries, importBankCsv, importQfx, putCsvProfile, saveSimplefin
 import { createAccount, ensureEntity, getAccount } from "../src/services/accounts";
 import { updateAccount } from "../src/services/entities";
 import type { ServiceContext } from "../src/services/context";
+import { clearSyncCooldown } from "../src/services/simplefin-guard";
 import { allRefs, planMatches, type ExistingEntry, type IncomingRecord } from "../src/services/dedup";
 import { freePort, hledgerBin, hledgerWebBin } from "./helpers";
 
@@ -142,6 +143,13 @@ describe("cron", () => {
     expect(cronMatches(weekdays, new Date("2026-03-01T09:45:00Z"), "UTC")).toBe(false); // Sunday
     expect(() => parseCron("61 * * * *")).toThrow();
     expect(() => parseCron("* * *")).toThrow();
+  });
+  test("SimpleFIN syncs every 6 hours unless configured", () => {
+    const allowed = { WMMA_ALLOWED_USERS: "alice@example.com" };
+    const spec = parseCron(loadConfig({ ...allowed, SIMPLEFIN_SYNC_CRON: "" }).simplefinSyncCron); // compose passes "" when unset
+    const hours = Array.from({ length: 24 }, (_, h) => h).filter((h) => cronMatches(spec, new Date(Date.UTC(2026, 2, 1, h)), "UTC"));
+    expect(hours).toEqual([0, 6, 12, 18]);
+    expect(loadConfig({ ...allowed, SIMPLEFIN_SYNC_CRON: "0 6 * * *" }).simplefinSyncCron).toBe("0 6 * * *");
   });
 });
 
@@ -321,6 +329,7 @@ describe.skipIf(!hledgerWebBin)("overlapping imports from different sources (M3 
   test("re-running all three adds and merges nothing", async () => {
     const q = await importQfx(env.ctx, me, { filename: "march.qfx", content: qfxFile });
     const c = await importBankCsv(env.ctx, me, { filename: "march.csv", content: csvFile, profile: "testbank", account: "main-checking" });
+    clearSyncCooldown(env.ctx);
     const s = await syncSimplefin(env.ctx, me, { fetch: sfFetch });
     for (const r of [q, c, s]) expect([r.added, r.merged, r.needsReview]).toEqual([0, 0, 0]);
     expect([q.skippedDuplicates, c.skippedDuplicates, s.skippedDuplicates]).toEqual([5, 4, 7]);
@@ -376,6 +385,7 @@ describe.skipIf(!hledgerWebBin)("overlapping imports from different sources (M3 
 
   test("SimpleFIN errors are surfaced, not fatal", async () => {
     const withErr = (async () => Response.json({ ...sf, errlist: [{ code: "con.auth", msg: "Reconnect your bank" }] })) as unknown as typeof fetch;
+    clearSyncCooldown(env.ctx);
     const r = await syncSimplefin(env.ctx, me, { fetch: withErr });
     expect(r.errors).toEqual(["con.auth: Reconnect your bank"]);
   });
@@ -386,6 +396,7 @@ describe.skipIf(!hledgerWebBin)("overlapping imports from different sources (M3 
     env.ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run("simplefin.account_mappings", JSON.stringify(saved));
     await updateAccount(env.ctx, me, "main-checking", { defaultEntity: "side-biz" });
     const [bank] = normaliseSimplefin(sf, "America/Denver");
+    clearSyncCooldown(env.ctx);
     // A name-keyed override used to drop every account (422) and overwrite the saved mappings.
     const r = await syncSimplefin(env.ctx, me, { fetch: sfFetch, accounts: { [bank!.name]: { kind: "bank" } } });
     expect(r.skippedDuplicates).toBe(7);

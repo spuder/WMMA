@@ -27,6 +27,7 @@ import {
   type AccountRow,
 } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
+import { clearSyncCooldown, guardedRequest, simplefinGuardStatus, type ManualSync, type SimplefinRequestKind } from "./simplefin-guard";
 import { allRefs, applyMatch, parseAltIds, planMatches, refKey, type ExistingEntry, type IncomingRecord } from "./dedup";
 import { runCategorization, serial, storeRaw } from "./imports";
 import { absorbIntoOpeningBalances, ensureOpeningBalance, isOpeningEntry, type OpeningBalanceResult } from "./opening-balances";
@@ -384,7 +385,8 @@ const SIMPLEFIN_OVERLAP_DAYS = 14;
 export function syncSimplefin(
   ctx: ServiceContext,
   actor: string,
-  opts: BankImportOptions & { startDate?: string; fetch?: typeof fetch } = {},
+  /** `scheduled` marks the cron's own run, which skips the 15-minute cooldown but not the daily limit. */
+  opts: BankImportOptions & { startDate?: string; fetch?: typeof fetch; scheduled?: boolean } = {},
 ): Promise<BankImportResult> {
   return serial(async () => {
     const url = (await ctx.secrets?.get("simplefin_access_url")) ?? null;
@@ -397,8 +399,11 @@ export function syncSimplefin(
     };
     let start = opts.startDate ? new Date(`${opts.startDate}T00:00:00Z`) : since(last);
     if (Number.isNaN(start.getTime())) throw new ServiceError("startDate must be YYYY-MM-DD");
-    const load = async () => {
-      const set = await fetchAccounts(url, { startDate: start, ...(opts.fetch ? { fetch: opts.fetch } : {}) });
+    const saved = savedSimplefinMappings(ctx);
+    // Don't spend a request when no account could be imported anyway.
+    if (saved && !opts.accounts && !Object.values(saved).some((m) => !m.skip)) throw new ServiceError("Select at least one SimpleFIN account to sync", 422);
+    const load = async (kind: SimplefinRequestKind, startDate: Date) => {
+      const set = await guardedRequest(ctx, kind, () => fetchAccounts(url, { startDate, ...(opts.fetch ? { fetch: opts.fetch } : {}) }));
       const all = normaliseSimplefin(set, ctx.config.tz);
       saveSimplefinSnapshot(ctx, all, syncedAt);
       const assignments = mergeSimplefinAssignments(all, savedSimplefinMappings(ctx), opts.accounts);
@@ -409,12 +414,21 @@ export function syncSimplefin(
     // Which accounts a sync covers is only known from the response. If one of them is new, or was
     // switched off or failing for a while, ask again from where that account left off.
     const lastSyncs = new Map((ctx.db.query("SELECT simplefin_id, last_sync FROM simplefin_syncs").all() as Array<{ simplefin_id: string; last_sync: string }>).map((r) => [r.simplefin_id, r.last_sync]));
-    let { set, assignments, datas } = await load();
+    let { set, assignments, datas } = await load(opts.scheduled ? "scheduled" : "sync", start);
+    const notices: string[] = [];
     if (!opts.startDate) {
       const needed = new Date(Math.min(...datas.map((d) => since(lastSyncs.get(d.externalKey)).getTime())));
       if (needed < start) {
-        start = needed;
-        ({ set, assignments, datas } = await load());
+        try {
+          ({ set, assignments, datas } = await load("followup", needed));
+          start = needed;
+        } catch (e) {
+          // Over the request limit: import the accounts the first response fully covers and leave the rest for the next sync.
+          const covered = datas.filter((d) => since(lastSyncs.get(d.externalKey)) >= start);
+          if (!(e instanceof ServiceError && e.status === 429) || covered.length === 0) throw e;
+          notices.push(`Not synced yet: ${datas.filter((d) => !covered.includes(d)).map((d) => d.name).join(", ")}. ${e.message}`);
+          datas = covered;
+        }
       }
     }
     const incomplete = incompleteAccounts(set);
@@ -425,7 +439,7 @@ export function syncSimplefin(
       datas,
       options: { ...opts, ...(assignments ? { accounts: assignments } : {}) },
       inputs: { startDate: start.toISOString().slice(0, 10), defaultEntity: opts.defaultEntity, accounts: assignments, file },
-      upstreamErrors: simplefinErrors(set),
+      upstreamErrors: [...simplefinErrors(set), ...notices],
       opening: { windowStart: epochToDate(start.getTime() / 1000, ctx.config.tz), incomplete },
     });
     const markSynced = ctx.db.query("INSERT OR REPLACE INTO simplefin_syncs (simplefin_id, last_sync) VALUES (?, ?)");
@@ -461,11 +475,10 @@ function mergeSimplefinAssignments(
   return merged;
 }
 
-export async function previewSimplefinAccounts(ctx: ServiceContext): Promise<Array<{ id: string; name: string; kindHint: AccountKind | null; balance: string; asOf: string; linkedAccountSlug: string | null }>> {
+export async function previewSimplefinAccounts(ctx: ServiceContext, opts: { fetch?: typeof fetch } = {}): Promise<Array<{ id: string; name: string; kindHint: AccountKind | null; balance: string; asOf: string; linkedAccountSlug: string | null }>> {
   const url = (await ctx.secrets?.get("simplefin_access_url")) ?? null;
   if (!url) throw new ServiceError("Connect SimpleFIN in Settings before choosing accounts", 422);
-  const startDate = new Date();
-  const set = await fetchAccounts(url, { startDate });
+  const set = await serial(() => guardedRequest(ctx, "accounts", () => fetchAccounts(url, { startDate: new Date(), ...(opts.fetch ? { fetch: opts.fetch } : {}) })));
   const all = normaliseSimplefin(set, ctx.config.tz);
   saveSimplefinSnapshot(ctx, all, nowIso());
   return all.map((a) => {
@@ -510,6 +523,10 @@ export interface SimplefinStatus {
   snapshotAt: string | null;
   accounts: Array<SimplefinSnapshotAccount & { linkedAccountSlug: string | null }>;
   mappings: Record<string, BankAccountAssignment>;
+  /** When someone may next ask for a sync, and what is holding it back. */
+  manualSync: ManualSync;
+  /** What SimpleFIN reported on the last request (empty when all was well). */
+  lastErrors: string[];
 }
 
 /** Everything the Imports page shows about SimpleFIN, read locally (no request to SimpleFIN). */
@@ -541,6 +558,7 @@ export async function simplefinStatus(ctx: ServiceContext): Promise<SimplefinSta
     snapshotAt: snapshot?.at ?? null,
     accounts: accounts.map((a) => ({ ...a, linkedAccountSlug: slugFor.get(a.id) ?? null })),
     mappings: savedSimplefinMappings(ctx) ?? {},
+    ...simplefinGuardStatus(ctx),
   };
 }
 
@@ -563,6 +581,7 @@ export async function saveSimplefinAccountMappings(ctx: ServiceContext, actor: s
   }
   const before = ctx.db.query("SELECT value FROM settings WHERE key = ?").get("simplefin.account_mappings") as { value: string } | null;
   ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run("simplefin.account_mappings", JSON.stringify(mappings));
+  clearSyncCooldown(ctx);
   // A profile chosen in the wizard for an already-linked account is an explicit
   // change: apply it now, audited, rather than silently on every sync.
   for (const [id, assignment] of entries) {

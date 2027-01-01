@@ -38,7 +38,7 @@ See [SPEC.md](SPEC.md) for the full design and milestones.
 - **M6 REST API + MCP:** transaction search/edit/split, mappings with regeneration, cash-flow / spending / net-worth reports, settings (Jev key stored encrypted), and an MCP server with 9 read and 9 write tools.
 - **M5 entities, budgets, transfers, assets, REI Hub:** tax-form category templates per entity, archive with history kept, budgets with rollover, inter-entity transfers via due-to/due-from, asset valuations, REI Hub CSV, YNAB past budgets; P&L and budget reports.
 - **M4 categorization:** rules → Jev (applied at ≥ 0.90 confidence) → review queue; 3 accepts of a payee create a rule. Runs after every import.
-- **M3 bank imports:** QFX/OFX, generic CSV (per-bank column profiles), SimpleFIN (daily + on demand). Overlapping imports from different sources merge instead of duplicating.
+- **M3 bank imports:** QFX/OFX, generic CSV (per-bank column profiles), SimpleFIN (every 6 hours + on demand). Overlapping imports from different sources merge instead of duplicating.
 
 ## Importing from YNAB
 
@@ -91,8 +91,9 @@ and select **Connect SimpleFIN**. WMMA claims it once and stores the resulting
 Access URL encrypted; it does not display or log the Access URL.
 No server environment variables are needed. WMMA stores the claimed Access URL
 encrypted using a generated key in a separate persistent Docker volume. After
-connecting, open **Imports** and select **Sync SimpleFIN now**. New bank accounts
-are created automatically on the first sync; review them under **Accounts**.
+connecting, open **Imports**, switch on the accounts to sync and select **Sync
+now**. New bank accounts are created automatically on the first sync; review them
+under **Accounts**.
 SimpleFIN only provides the last 90 days, so WMMA adds an opening balance for
 everything before that. If an account also holds statements, YNAB or manual
 entries, WMMA shows the difference after a sync and lets you add it yourself
@@ -100,6 +101,20 @@ entries, WMMA shows the difference after a sync and lets you add it yourself
 Back up the `wmma-secret-key` volume along with `wmma-data`; the encrypted
 credentials cannot be recovered without it. `WMMA_SECRET_KEY` remains available
 only to migrate secrets from older deployments.
+
+WMMA syncs every 6 hours. To sync sooner, use the ↻ button on **Activity** (or pull down,
+when WMMA runs from your home screen), **Sync now** on **Imports**, or `wmma sync
+simplefin`. This fetches what SimpleFIN holds right now. It can't make SimpleFIN
+check your bank, which happens about once a day, and pending transactions are not
+imported.
+
+SimpleFIN allows about 24 requests a day and disables connections that keep going
+over. WMMA therefore never makes more than 12 requests in 24 hours, scheduled syncs
+included, and allows one manual sync every 15 minutes. **Activity** shows how many
+are left, from WMMA's own log (SimpleFIN doesn't report usage). If SimpleFIN warns about too
+many requests, all syncs pause for 24 hours. A scheduled sync that would go over is
+skipped, and the next one catches up. WMMA can't see requests from other apps that
+use the same SimpleFIN connection.
 
 ## Web UI
 
@@ -264,7 +279,7 @@ The same `compose.yaml` works as a [Dockhand](https://github.com/Finsys/dockhand
 | `WMMA_TZ` | timezone, default `UTC` |
 | `WMMA_DATA_DIR` | default `/data` |
 | `YNAB_TOKEN` | YNAB personal access token (for `import ynab-api`) |
-| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 6 * * *`); connect accounts in Settings |
+| `SIMPLEFIN_SYNC_CRON` | SimpleFIN sync schedule (default `0 */6 * * *`, every 6 hours); connect accounts in Settings. Scheduled syncs count toward the limit of 12 requests a day and are skipped once it is reached |
 | `JEV_API_KEY` | Jev (TypeSafe) API key; optional `JEV_BASE_URL`, `JEV_MODEL`, `JEV_TIMEOUT_MS` (per request, default 30000) |
 | `WMMA_SECRET_KEY` | Optional legacy migration key; new deployments generate a key in the persistent `wmma-secret-key` volume |
 

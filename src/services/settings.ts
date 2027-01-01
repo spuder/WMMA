@@ -3,6 +3,7 @@ import { JevClient } from "../jev";
 import { SecretsError } from "../secrets";
 import { claimAccessUrl } from "../importers/simplefin";
 import { ServiceError, type ServiceContext } from "./context";
+import { resetGuardForNewConnection, SIMPLEFIN_GUARD } from "./simplefin-guard";
 
 /** Settings the UI may change. Internal bookkeeping keys (e.g. simplefin.last_sync) are read-only. */
 const WRITABLE = /^ui\.[a-z0-9_.-]{1,64}$/;
@@ -24,8 +25,8 @@ export async function getSettings(ctx: ServiceContext): Promise<SettingsView> {
     // unreadable secrets file: report as not configured from the UI
   }
   return {
-    // The cached SimpleFIN account list is served by /simplefin/status, not with every settings read.
-    settings: Object.fromEntries(rows.filter((r) => r.key !== "simplefin.accounts_snapshot").map((r) => [r.key, r.value])),
+    // The cached SimpleFIN account list and request log are served by /simplefin/status, not with every settings read.
+    settings: Object.fromEntries(rows.filter((r) => r.key !== "simplefin.accounts_snapshot" && r.key !== SIMPLEFIN_GUARD).map((r) => [r.key, r.value])),
     jev: {
       configured: Boolean(ctx.config.jev.apiKey || uiKey),
       source: ctx.config.jev.apiKey ? "env" : uiKey ? "ui" : null,
@@ -86,7 +87,11 @@ export async function putSettings(
     throw e;
   }
   if (jevKey !== undefined) ctx.jev = jevFromConfig(ctx, jevKey);
-  if (simplefinUrl !== undefined) ctx.db.query("DELETE FROM settings WHERE key = ?").run("simplefin.last_sync");
+  // A new connection starts with nothing synced.
+  if (simplefinUrl !== undefined) {
+    ctx.db.query("DELETE FROM settings WHERE key = ?").run("simplefin.last_sync");
+    resetGuardForNewConnection(ctx);
+  }
   if (settingsEntries.length) {
     const put = ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)");
     const del = ctx.db.query("DELETE FROM settings WHERE key = ?");

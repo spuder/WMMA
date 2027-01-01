@@ -16,6 +16,7 @@ import type { ServiceContext } from "../src/services/context";
 import { addAccount, addEntity } from "../src/services/entities";
 import { importYnabCsv } from "../src/services/imports";
 import { recordTransfer, recordValuation } from "../src/services/ledger";
+import { clearSyncCooldown, MAX_REQUESTS_24H, SIMPLEFIN_GUARD, simplefinGuardStatus } from "../src/services/simplefin-guard";
 import { netWorth } from "../src/services/reports";
 import { freePort, hledgerBin, hledgerWebBin } from "./helpers";
 
@@ -91,7 +92,11 @@ describe.skipIf(!hledgerWebBin)("SimpleFIN opening balances", () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  const sync = (opts: Parameters<typeof syncSimplefin>[2] = {}) => syncSimplefin(ctx, me, { fetch: sf.fetch, ...opts });
+  /** These tests sync repeatedly, so skip the 15-minute wait between manual syncs. */
+  const sync = (opts: Parameters<typeof syncSimplefin>[2] = {}) => {
+    clearSyncCooldown(ctx);
+    return syncSimplefin(ctx, me, { fetch: sf.fetch, ...opts });
+  };
   const enable = (...ids: string[]) => saveSimplefinAccountMappings(ctx, me, Object.fromEntries(ids.map((id) => [id, { entity: "personal", kind: "bank" as const, name: id }])));
   const csv = (account: string, rows: Array<[daysAgo: number, amount: string]>) =>
     importBankCsv(ctx, me, { filename: "h.csv", content: `Date,Payee,Amount\n${rows.map(([d, a], i) => `${ago(d)},Old ${i},${a}`).join("\n")}\n`, profile: "bank", account });
@@ -187,6 +192,32 @@ describe.skipIf(!hledgerWebBin)("SimpleFIN opening balances", () => {
     sf.windows = [];
     await sync();
     expect(sf.windows).toEqual([14]);
+  });
+
+  test("the second request counts toward the daily limit; if refused, new accounts wait and the rest still sync", async () => {
+    const used = (n: number) =>
+      ctx.db.query("INSERT OR REPLACE INTO settings (key, value) VALUES (?, ?)").run(SIMPLEFIN_GUARD, JSON.stringify({ requests: Array.from({ length: n }, () => Date.now() - DAY / 2) }));
+    sf.banks["chk"] = { balance: "100.00", txns: [["a", 5, "-10.00"]] };
+    sf.banks["hsa"] = { balance: "500.00", txns: [["h1", 80, "200.00"], ["h2", 3, "5.00"]] };
+    await enable("chk");
+    await sync();
+    await enable("chk", "hsa");
+    sf.banks["chk"]!.txns.push(["b", 1, "-1.00"]);
+
+    used(MAX_REQUESTS_24H - 1);
+    sf.windows = [];
+    const r = await sync();
+    expect(sf.windows).toEqual([14]);
+    expect(r.added).toBe(1);
+    expect(r.errors.join()).toMatch(/Not synced yet: .*hsa\. .*Try again in/);
+    expect(simplefinGuardStatus(ctx).manualSync.requests24h).toBe(MAX_REQUESTS_24H);
+
+    used(0);
+    sf.windows = [];
+    expect((await sync()).added).toBe(2);
+    expect(sf.windows).toEqual([14, 90]);
+    expect(simplefinGuardStatus(ctx).manualSync.requests24h).toBe(2);
+    expect(await openings()).toContainEqual({ date: ago(81), cents: 29500 });
   });
 
   test("an account switched back on resumes from its own last sync", async () => {

@@ -114,7 +114,7 @@ All importers: store the raw file under `imports/`, produce journal entries with
 | YNAB CSV | Register export (+ optional plan export for budgets). For users who left YNAB but kept exports. Same output as the API importer |
 | QFX/OFX | Parse in TypeScript (write a small parser if no solid library). Use `FITID` as `source_id` |
 | Generic CSV | Column-mapping config per bank; content hash as `source_id` |
-| SimpleFIN | Access URL from env. Daily scheduled pull + manual refresh endpoint. Investment balances where available |
+| SimpleFIN | Access URL from env. Scheduled pull every 6 hours + manual refresh endpoint. Investment balances where available |
 | REI Hub | Import exports for rental properties; keep its categories via `mappings` |
 
 YNAB specifics:
@@ -174,7 +174,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | GET/PUT | `/mappings` | view / edit |
 | POST | `/imports` | upload a file (ynab-csv, qfx, csv, reihub) |
 | POST | `/imports/ynab-api` | pull history (option: include budget amounts) |
-| POST | `/sync/simplefin` | manual refresh |
+| POST | `/sync/simplefin` | manual refresh; 429 when over the manual-sync limits |
 | GET | `/import-runs` | history and results |
 | GET/PUT | `/budgets` | monthly amounts per category and entity |
 | POST | `/valuations` | asset value as of a date |
@@ -215,7 +215,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | `JEV_API_KEY` | Jev API key (optional; can be set in UI) |
 | `SIMPLEFIN_ACCESS_URL` | SimpleFIN access URL |
 | `YNAB_TOKEN` | YNAB personal access token (optional) |
-| `SIMPLEFIN_SYNC_CRON` | default daily |
+| `SIMPLEFIN_SYNC_CRON` | default every 6 hours |
 
 ## 11. Milestones
 
@@ -269,7 +269,8 @@ Raised during spec review. Resolve before the milestone noted.
 - **M2 — CLI.** `wmma import ...` inside the container calls the local REST API, so the server stays the only journal writer.
 - **M3 — bank imports don't fuzzy-match YNAB imports against bank data in reverse.** YNAB history is expected to be imported first; QFX/CSV/SimpleFIN records then merge into matching YNAB entries. A YNAB import run after bank data only de-duplicates by YNAB id.
 - **M3 — transfers seen only through bank feeds** (e.g. a card payment appearing in both the checking and the card feed) land as two uncategorised entries; turning them into one transfer is categorisation work (M4).
-- **M3 — SimpleFIN** syncs from 14 days before the last sync, excludes pending transactions, and records reported balances in `balance_snapshots`. An account's first sync asks for 90 days (the bridge's limit), tracked per account in `simplefin_syncs`, so an account switched on later, or that was off or failing for a while, triggers a second request reaching back as far as it needs. Schedule: `SIMPLEFIN_SYNC_CRON` (default `0 6 * * *`, in `WMMA_TZ`).
+- **M3 — SimpleFIN** syncs from 14 days before the last sync, excludes pending transactions, and records reported balances in `balance_snapshots`. An account's first sync asks for 90 days (the bridge's limit), tracked per account in `simplefin_syncs`, so an account switched on later, or that was off or failing for a while, triggers a second request reaching back as far as it needs. Schedule: `SIMPLEFIN_SYNC_CRON` (default `0 */6 * * *`, in `WMMA_TZ`).
+- **M3 — SimpleFIN request limits.** The Bridge allows about 24 `/accounts` requests a day and disables the token after repeated excess. WMMA logs every request (`simplefin.guard`), failed ones included. All of them, scheduled syncs included, stop at 12 requests in 24 hours, and for 24 hours after a quota warning; reconnecting keeps the count. Manual syncs (UI, CLI, MCP) also need 15 minutes since the last sync, unless the account choice changed. The second request a sync may need for older history counts toward the 12 but not the 15 minutes; if it is refused, only the accounts the first response fully covers are imported and the rest wait for the next sync. A manual sync fetches what the Bridge holds; it cannot make the Bridge refresh from the bank.
 - **M3 — opening balances (SimpleFIN).** The first complete sync of an account posts one entry (`kind:opening`) against `Equity:OpeningBalances`: the reported balance minus the postings dated up to that balance, dated the day before the first transaction (or the start of the window if there are none). It is settled once per account (`opening_balances`), so later mismatches are reported, never absorbed.
   - Accounts synced before this existed are caught up on their next sync if everything in them came from SimpleFIN. With statements, YNAB or manual entries mixed in, a difference may be an error, so it is only reported; `POST /accounts/:slug/opening-balance` sets it on request. Never set automatically or on request: accounts with a starting balance, with valuations, or with unresolved possible duplicates. An account SimpleFIN reports an error for waits for a clean sync.
   - Older history imported later is taken back out of the opening balance: anything dated before the first transaction it was worked out from, and QFX/CSV/REI Hub rows dated before the reported balance.
