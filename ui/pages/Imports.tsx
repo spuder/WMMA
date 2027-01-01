@@ -2,7 +2,7 @@ import type { ComponentChildren } from "preact";
 import { useState } from "preact/hooks";
 import { api, money, useApi } from "../api";
 import { businessStyle, useApp, type Entity } from "../app";
-import { refreshSimplefinAccounts, SimplefinLinkSheet, type SimplefinMapping } from "../components/simplefin";
+import { ago, refreshSimplefinAccounts, SimplefinLinkSheet, syncBlocked, useMinuteTick, type SfAccount, type SfStatus, type SimplefinMapping } from "../components/simplefin";
 import { Avatar, ErrorBox, Icon, Loading, toast } from "../components/ui";
 
 type Kind = "qfx" | "csv" | "ynab-csv" | "reihub";
@@ -16,29 +16,7 @@ const KINDS: Array<[Kind, string, string, string]> = [
 const SOURCE_LABEL: Record<string, string> = { simplefin: "SimpleFIN", qfx: "QFX / OFX", csv: "Bank CSV", ynab: "YNAB", "ynab-csv": "YNAB CSV", reihub: "REI Hub" };
 const KIND_LABEL: Record<string, string> = { bank: "Checking & savings", credit: "Credit card", investment: "Investment", loan: "Loan", asset: "Asset", real_estate: "Real estate" };
 
-type SfAccount = { id: string; name: string; domain: string | null; kindHint: string | null; balance_cents: number | null; asOf: string | null; linkedAccountSlug: string | null };
-type SfStatus = {
-  configured: boolean;
-  lastSync: string | null;
-  schedule: { cron: string; tz: string };
-  snapshotAt: string | null;
-  accounts: SfAccount[];
-  mappings: Record<string, SimplefinMapping>;
-};
-
-/** "3 hours ago", "yesterday", "Nov 2". */
-function ago(iso: string | null): string {
-  if (!iso) return "never";
-  const s = (Date.now() - Date.parse(iso)) / 1000;
-  if (s < 60) return "just now";
-  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
-  if (s < 86400) return `${Math.floor(s / 3600)} hr ago`;
-  if (s < 172800) return "yesterday";
-  if (s < 7 * 86400) return `${Math.floor(s / 86400)} days ago`;
-  return new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
-}
-
-/** A readable form of the common cron shapes ("0 6 * * *" → "Daily at 6:00 AM"). */
+/** A readable form of the common cron shapes ("0 6 * * *" → "Daily at 6:00 AM", "0 *\/6 * * *" → "Every 6 hours"). */
 function scheduleText({ cron, tz }: SfStatus["schedule"]): string {
   const m = /^(\d{1,2}) (\d{1,2}|\*\/\d+) \* \* \*$/.exec(cron.trim());
   if (m && /^\d+$/.test(m[2]!)) {
@@ -103,6 +81,7 @@ export function Imports() {
       after(await api(path, { body }), label);
     } catch (e) {
       toast((e as Error).message);
+      sf.reload(); // a failed sync counts against SimpleFIN's limits too
     } finally {
       setBusy(null);
     }
@@ -405,6 +384,8 @@ function BankSync({
   const [refreshing, setRefreshing] = useState(false);
   const [linking, setLinking] = useState<{ account: SfAccount; editing: boolean } | null>(null);
   const s = status.data;
+  useMinuteTick();
+  const blocked = syncBlocked(s);
   const syncing = (a: SfAccount) => Boolean(s?.mappings[a.id]) && !s?.mappings[a.id]?.skip;
   const rows = s ? [...s.accounts].sort((a, b) => Number(syncing(b)) - Number(syncing(a)) || a.name.localeCompare(b.name)) : [];
   const on = rows.filter(syncing);
@@ -456,7 +437,7 @@ function BankSync({
           <span class="sf-wmma"><Icon.logo /></span>
         </div>
         <h3>Sync your banks automatically</h3>
-        <p class="muted">SimpleFIN Bridge connects to thousands of US banks and card issuers. WMMA pulls new transactions and balances every day.</p>
+        <p class="muted">SimpleFIN Bridge connects to thousands of US banks and card issuers. WMMA pulls new transactions and balances automatically.</p>
         <ol class="sf-steps">
           <li><span>1</span>Add your banks in <a href="https://beta-bridge.simplefin.org/my-account" target="_blank" rel="noreferrer">SimpleFIN Bridge ↗</a></li>
           <li><span>2</span>Create a Setup Token there and paste it in Settings</li>
@@ -579,7 +560,8 @@ function BankSync({
         </div>
         {s?.configured && rows.length > 0 && (
           <div class="row" style={{ gap: 8 }}>
-            <button class="btn primary sm" disabled={busy !== null || on.length === 0} onClick={onSync}>
+            {blocked && <span class="muted small">{blocked}</span>}
+            <button class="btn primary sm" disabled={busy !== null || on.length === 0 || blocked !== null} onClick={onSync}>
               <span class={`tiny-ico${busy === "sf" ? " spin" : ""}`}><Icon.refresh /></span>
               {busy === "sf" ? "Syncing…" : "Sync now"}
             </button>

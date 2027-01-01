@@ -743,6 +743,24 @@ mark.fz { background: transparent; color: var(--accent-text); font-weight: 700; 
 .btn.sm { height: 34px; padding: 0 12px; border-radius: 8px; font-size: 13.5px; gap: 6px; }
 .tiny-ico { display: inline-flex; width: 16px; height: 16px; flex: none; }
 .tiny-ico svg { width: 100%; height: 100%; }
+/* Activity: sync button, its status line, and the pull-to-sync hint (installed app only). */
+.sync-title { min-width: 0; }
+.sync-title h1 { line-height: 1.2; }
+.sync-actions { flex: none; gap: 8px; }
+.sync-actions .entity-pill { max-width: 40vw; }
+.sync-btn { width: 38px; height: 38px; padding: 0; justify-content: center; border-radius: 8px; }
+.sync-quota { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: -6px 0; }
+.sync-left { display: flex; flex-wrap: wrap; column-gap: 12px; }
+.sync-quota .btn { flex: none; width: 40px; height: 40px; margin-right: -10px; padding: 0; justify-content: center; color: var(--muted); }
+.sync-quota .tiny-ico { width: 20px; height: 20px; }
+.sync-why { gap: 12px; padding: 0 4px 8px; }
+.sync-why p { margin: 0; }
+.pull-sync {
+  position: fixed; top: env(safe-area-inset-top); left: 50%; z-index: 25;
+  display: inline-flex; align-items: center; gap: 8px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px;
+  background: var(--surface); box-shadow: var(--shadow); color: var(--muted); font-size: 13px; font-weight: 550; pointer-events: none;
+}
+.pull-sync.ready { color: var(--accent-text); }
 .linkbtn { display: inline-flex; align-items: center; gap: 6px; padding: 8px 2px; border: 0; background: none; color: var(--accent-text); font: inherit; font-weight: 550; font-size: 14px; cursor: pointer; }
 .linkbtn:hover { text-decoration: underline; text-underline-offset: 3px; }
 .toolbar { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }

@@ -25,7 +25,7 @@ export class ServiceError extends Error {
   override name = "ServiceError";
   constructor(
     message: string,
-    readonly status: 400 | 404 | 409 | 422 | 502 = 400,
+    readonly status: 400 | 404 | 409 | 422 | 429 | 502 = 400,
   ) {
     super(message);
   }
