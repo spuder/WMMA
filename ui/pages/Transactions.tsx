@@ -28,6 +28,8 @@ export function summarize(t: Txn): { amount: number; category: string; categoryA
       ? "Transfer"
       : t.tags["kind"] === "valuation"
         ? "Valuation"
+        : t.tags["kind"] === "contribution"
+        ? "Contribution"
         : cats.length > 1
           ? `Split · ${cats.length}`
           : cats[0]

@@ -57,6 +57,7 @@ Rejected: Go, Rust (runner-up), Bend 2, Beancount, n8n for core logic, Supabase.
 - The business lives in the `entity` tag on each transaction.
 - Asset accounts: `Assets:Vehicles:<name>`, `Assets:RealEstate:<name>`, `Assets:Investments:<name>`.
 - Unrealized value changes post to `Equity:Unrealized`.
+- Money put into an investment from outside WMMA posts against `Equity:Contributions`.
 - Uncategorized income lands in `Income:Uncategorized`.
 
 ### Transaction tags (hledger)
@@ -177,6 +178,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | POST | `/sync/simplefin` | manual refresh; 429 when over the manual-sync limits |
 | GET | `/import-runs` | history and results |
 | GET/PUT | `/budgets` | monthly amounts per category and entity |
+| POST | `/contributions` | money into an investment from outside WMMA |
 | POST | `/valuations` | asset value as of a date |
 | POST | `/accounts/:slug/opening-balance` | set or correct a SimpleFIN account's opening balance so it matches the last reported balance |
 | GET | `/reports/pnl` | P&L by entity and date range |
@@ -195,7 +197,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 ## 8. MCP Server (read + write)
 
 - **Read:** `list_entities`, `list_accounts`, `search_transactions`, `get_pnl`, `get_cashflow`, `get_budget_vs_actual`, `get_net_worth`, `get_spending_by_category`, `get_review_queue`, `list_payees_missing_logos`
-- **Write:** `categorize_transaction`, `set_entity`, `split_transaction`, `create_rule`, `update_mapping`, `set_budget`, `record_valuation`, `record_transfer`, `run_simplefin_sync`, `set_payee_logo`, `fetch_logos`
+- **Write:** `categorize_transaction`, `set_entity`, `split_transaction`, `create_rule`, `update_mapping`, `set_budget`, `record_valuation`, `record_transfer`, `record_contribution`, `run_simplefin_sync`, `set_payee_logo`, `fetch_logos`
 - Use the official MCP TypeScript SDK. Same Tailscale auth as REST. Every write audited with before/after.
 
 ## 9. Web UI (last)
@@ -282,7 +284,8 @@ Raised during spec review. Resolve before the milestone noted.
 - **M5 — template accounts are shared across entities** (the business is in the `entity` tag, §3). Where two forms or personal use would collide on a name with different meaning, templates use distinct leaves (e.g. `Expenses:Insurance:Business` vs `:Rental` vs `:Personal`). Form lines are tags on the account directive (`sch_c:21`, `sch_e:14`, `f1120s:9`, `f1065:11`). Jev is offered the entity's template categories in addition to the ones it already uses.
 - **M5 — budgets** are per entity, Expenses accounts only, stored as bounded `~ monthly from … to …` periodic transactions with virtual postings (one per entity per range, tag `wmma_budget:<entity>`); `PUT /budgets` sets an amount from a month onward.
 - **M5 — inter-entity transfers** (manual and from YNAB) post four legs: source account, `Assets:DueFrom:<Receiver>` (source entity), destination account, `Liabilities:DueTo:<Sender>` (receiving entity). Each entity's books balance and neither P&L changes. An owner draw recorded this way is a receivable, not a distribution; reclassifying to equity is left to the user/accountant.
-- **M5 — valuations** post the difference from the current balance to `Equity:Unrealized` (no balance assertion, so back-dated imports can't break the journal) and record a `balance_snapshots` row.
+- **M5 — valuations** post the difference from the current balance to `Equity:Unrealized` (no balance assertion, so back-dated imports can't break the journal) and record a `balance_snapshots` row. A transfer, contribution or valuation added later with an earlier date is taken out of the next valuation, so values already entered don't move. Entries dated the same day as a valuation count as after it. Imported transactions are not adjusted for.
+- **Investment contributions from outside WMMA** (`kind:contribution`, `contributor:` government, employer, family, charity or other) post to `Equity:Contributions`: not income, and not a market gain.
 - **M5 — archiving** sets the entity `archived`, marks its default-entity accounts `closed` (SQLite status + `closed:<date>` tag on the directive); history and past reports are unchanged.
 - **M5 — REI Hub CSV**: columns are matched by common header names (overridable); categories go through `mappings` (source `reihub`) with Schedule E defaults; properties map to entities (`properties`), default entity `rentals` (created as `schedule_e`); a `property` tag is kept. REI Hub ranks with CSV in de-duplication, and a REI Hub record that matches an uncategorised bank entry categorises it.
 - **M6 — MCP transport** is Streamable HTTP at `/mcp` on the same port, stateless (a fresh server per request bound to the Tailscale user), JSON responses. Every MCP tool call — reads included — is recorded in `audit.log` as `mcp.<tool>`; writes also log before/after from their service.

@@ -108,7 +108,8 @@ export async function listAccountsWithBalances(ctx: ServiceContext) {
   const balances = balancesFrom(txns);
   const contributions = new Map<string, Money>();
   for (const txn of txns) {
-    if (new Map(txn.ttags).get("kind") !== "transfer") continue;
+    const kind = new Map(txn.ttags).get("kind");
+    if (kind !== "transfer" && kind !== "contribution") continue;
     for (const posting of txn.tpostings) {
       for (const amount of posting.pamount) {
         if (amount.acommodity !== "$" || amount.aquantity.decimalMantissa <= 0) continue;
@@ -116,6 +117,9 @@ export async function listAccountsWithBalances(ctx: ServiceContext) {
       }
     }
   }
+  const valued = new Map(
+    (ctx.db.query("SELECT account_slug, MAX(as_of) AS as_of FROM balance_snapshots WHERE source = 'valuation' GROUP BY account_slug").all() as Array<{ account_slug: string; as_of: string }>).map((r) => [r.account_slug, r.as_of]),
+  );
   const withStatus = logoStatus(ctx);
   return listAccounts(ctx).map((a) => {
     const b = balances.get(a.hledger_account) ?? M.ZERO;
@@ -126,6 +130,6 @@ export async function listAccountsWithBalances(ctx: ServiceContext) {
     } catch {
       // unreadable details are reported as none
     }
-    return { ...a, details, logo: withStatus(accountLogo(a)), balance_cents: M.toCents(b), balance: M.format(b), contributed_cents: M.toCents(contributed) };
+    return { ...a, details, logo: withStatus(accountLogo(a)), balance_cents: M.toCents(b), balance: M.format(b), contributed_cents: M.toCents(contributed), /** Date of the last value entered by hand, if any. */ value_as_of: valued.get(a.slug) ?? null };
   });
 }

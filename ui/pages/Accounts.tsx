@@ -1,7 +1,7 @@
-import { useState } from "preact/hooks";
+import { useEffect, useState } from "preact/hooks";
 import { api, money, today, useApi } from "../api";
 import { Avatar, ErrorBox, Icon, Loading, Sheet, toast } from "../components/ui";
-import { BUSINESS_PALETTE, businessStyle, useApp } from "../app";
+import { BUSINESS_PALETTE, businessStyle, go, useApp, useRoute } from "../app";
 
 const KIND_LABEL: Record<string, string> = {
   bank: "💵 Cash · checking & savings",
@@ -14,6 +14,17 @@ const KIND_LABEL: Record<string, string> = {
 };
 const KIND_ORDER = ["bank", "credit", "investment", "real_estate", "vehicle", "other_asset", "loan"];
 const ASSET_KINDS = ["vehicle", "real_estate", "other_asset"];
+
+/** Hand-entered investment values older than this get a reminder. */
+export const STALE_VALUE_DAYS = 35;
+
+/** Days since an investment's value was entered by hand; null when that doesn't apply (synced, closed, never valued). */
+export function valueAge(a: { kind: string; status: string; simplefin_id?: string | null; value_as_of?: string | null }, now = today()): number | null {
+  if (a.kind !== "investment" || a.status !== "open" || a.simplefin_id || !a.value_as_of) return null;
+  return Math.max(0, Math.round((Date.parse(now) - Date.parse(a.value_as_of)) / 86_400_000));
+}
+export const isStale = (a: Parameters<typeof valueAge>[0], now = today()) => (valueAge(a, now) ?? 0) > STALE_VALUE_DAYS;
+const shortDate = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 
 /** Editable asset details as form strings (numbers are validated by the server). */
 type DetailsForm = Partial<Record<"year" | "make" | "model" | "trim" | "vin" | "mileage" | "purchaseDate" | "purchasePrice" | "address" | "description", string>>;
@@ -161,6 +172,15 @@ export function Accounts() {
   const accts = useApi<{ accounts: any[] }>("/accounts");
   const all = useApi<{ entities: any[] }>("/entities?status=all");
   const [sheet, setSheet] = useState<null | "entity" | "account" | { valuation: any } | { contribution: any } | { website: any } | { archive: any } | { color: any } | { asset: any }>(null);
+  const [, query] = useRoute();
+  const manual = query.get("add") === "manual";
+  useEffect(() => {
+    if (manual && entities.length > 0) setSheet("account");
+  }, [manual, entities.length]);
+  const closeNew = () => {
+    setSheet(null);
+    if (manual) go("/accounts");
+  };
   const reload = () => {
     accts.reload();
     all.reload();
@@ -261,7 +281,8 @@ export function Accounts() {
                       })()}
                       {a.kind === "investment" && (
                         <div class="small muted" style={{ display: "flex", gap: 10, flexWrap: "wrap" }}>
-                          <span>Transferred in {money(a.contributed_cents ?? 0)}</span>
+                          <span>Contributed {money(a.contributed_cents ?? 0)}</span>
+                          {valueAge(a) !== null && (isStale(a) ? <span class="pill warn" title={`Value entered ${shortDate(a.value_as_of)}`}>{valueAge(a)} days old</span> : <span>Value as of {shortDate(a.value_as_of)}</span>)}
                           {a.website_url ? (
                             <>
                               <a href={a.website_url} target="_blank" rel="noreferrer" style={{ color: "var(--accent-text)" }}>Investment website ↗</a>
@@ -311,11 +332,12 @@ export function Accounts() {
           }}
         />
       </Sheet>
-      <Sheet open={sheet === "account"} onClose={() => setSheet(null)} title="New account">
+      <Sheet open={sheet === "account"} onClose={closeNew} title="New account">
         <NewAccount
+          manual={manual}
           accounts={accts.data?.accounts ?? []}
           onDone={() => {
-            setSheet(null);
+            closeNew();
             reload();
           }}
         />
@@ -448,11 +470,17 @@ function ColorPicker({ value, onChoose }: { value: string; onChoose: (color: str
   );
 }
 
-function NewAccount({ accounts, onDone }: { accounts: any[]; onDone: () => void }) {
+/** Ready-made settings for accounts no bank feed reaches. */
+const PRESETS: Record<string, { label: string; name: string; websiteUrl: string }> = {
+  trump: { label: "Trump Account (child's 530A account)", name: "Trump Account", websiteUrl: "https://trumpaccount.com/" },
+};
+
+function NewAccount({ accounts, manual, onDone }: { accounts: any[]; manual: boolean; onDone: () => void }) {
   const { entities, entity } = useApp();
   const initialEntity = entities.find((e) => e.slug === entity) ?? entities.find((e) => e.type === "personal") ?? entities[0];
   const [name, setName] = useState("");
-  const [kind, setKind] = useState("bank");
+  const [kind, setKind] = useState(manual ? "investment" : "bank");
+  const [preset, setPreset] = useState("");
   const [websiteUrl, setWebsiteUrl] = useState("");
   const [details, setDetails] = useState<DetailsForm>({});
   const [value, setValue] = useState("");
@@ -488,8 +516,21 @@ function NewAccount({ accounts, onDone }: { accounts: any[]; onDone: () => void 
       toast((e as Error).message);
     }
   };
+  const choosePreset = (key: string) => {
+    const old = PRESETS[preset];
+    const next = PRESETS[key];
+    // Replace only what the last preset filled in, never something typed.
+    if (!name.trim() || name === old?.name) setName(next?.name ?? "");
+    if (!websiteUrl.trim() || websiteUrl === old?.websiteUrl) setWebsiteUrl(next?.websiteUrl ?? "");
+    setPreset(key);
+  };
   return (
     <div class="stack">
+      {manual && (
+        <div class="muted small">
+          For an account SimpleFIN can't reach. Investments: enter the value now and update it about once a month. Cash and cards: add the account, then upload its statements under Imports.
+        </div>
+      )}
       <div class="field">
         <label>Name</label>
         <input class="input" value={name} onInput={(e) => setName((e.target as HTMLInputElement).value)} placeholder={autoName || (kind === "vehicle" ? "Family car" : kind === "real_estate" ? "Home" : "Chase Checking")} />
@@ -506,6 +547,15 @@ function NewAccount({ accounts, onDone }: { accounts: any[]; onDone: () => void 
         {kind === "investment" && <div class="muted small">Use for brokerage, crypto, private equity, unvested stock, or other investments.</div>}
         {kind === "vehicle" && <div class="muted small">Cars, trucks, motorcycles, RVs and boats. Track what it's worth and what you owe on it.</div>}
       </div>
+      {kind === "investment" && (
+        <div class="field">
+          <label>Start from (optional)</label>
+          <select class="input" value={preset} onChange={(e) => choosePreset((e.target as HTMLSelectElement).value)}>
+            <option value="">Any investment</option>
+            {Object.entries(PRESETS).map(([k, p]) => <option value={k}>{p.label}</option>)}
+          </select>
+        </div>
+      )}
       {isAsset && <AssetFields kind={kind} form={details} onChange={setDetails} />}
       {(isAsset || kind === "investment") && (
         <div class="field">
@@ -585,33 +635,52 @@ function Valuation({ account, onDone }: { account: any; onDone: () => void }) {
   );
 }
 
+const OUTSIDE = "__outside__";
+const CONTRIBUTOR_LABEL: Record<string, string> = {
+  family: "Family or friends",
+  government: "Government (e.g. Treasury deposit)",
+  employer: "Employer",
+  charity: "Charity or foundation",
+  other: "Someone else, or an account not in WMMA",
+};
+
 function InvestmentContribution({ account, accounts, onDone }: { account: any; accounts: any[]; onDone: () => void }) {
   const sources = accounts.filter((a) => a.kind === "bank" && a.status === "open" && a.slug !== account.slug);
-  const [from, setFrom] = useState(sources.find((a) => a.default_entity === account.default_entity)?.slug ?? sources[0]?.slug ?? "");
+  const [from, setFrom] = useState(sources.find((a) => a.default_entity === account.default_entity)?.slug ?? sources[0]?.slug ?? OUTSIDE);
+  const [contributor, setContributor] = useState("family");
+  const outside = from === OUTSIDE;
   const [amount, setAmount] = useState("");
   const [date, setDate] = useState(today());
   const [memo, setMemo] = useState("");
   const save = async () => {
     try {
-      await api("/transfers", { body: { from, to: account.slug, amount, date, ...(memo.trim() ? { memo: memo.trim() } : {}) } });
+      const rest = { amount: amount.replace(/[$,]/g, "").trim(), date, ...(memo.trim() ? { memo: memo.trim() } : {}) };
+      if (outside) await api("/contributions", { body: { account: account.slug, contributor, ...rest } });
+      else await api("/transfers", { body: { from, to: account.slug, ...rest } });
       toast(`Contribution to ${account.name} recorded`);
       onDone();
     } catch (e) {
       toast((e as Error).message);
     }
   };
-  if (sources.length === 0) {
-    return <div class="stack"><p class="muted">Add a Cash account first. Contributions are recorded as transfers from cash to this investment.</p></div>;
-  }
   return (
     <div class="stack">
-      <div class="muted small">Record money you put into this investment. This transfers money from a Cash account and updates both balances.</div>
+      <div class="muted small">{outside ? "Money that didn't come from a WMMA account. It counts as money put in, not as income or a gain." : "Record money you put into this investment. This transfers money from a Cash account and updates both balances."}</div>
       <div class="field">
-        <label>From cash account</label>
+        <label>From</label>
         <select class="input" value={from} onChange={(e) => setFrom((e.target as HTMLSelectElement).value)}>
           {sources.map((a) => <option value={a.slug}>{a.name} · {a.balance}</option>)}
+          <option value={OUTSIDE}>Outside WMMA (gift, employer, government)</option>
         </select>
       </div>
+      {outside && (
+        <div class="field">
+          <label>Who paid it in</label>
+          <select class="input" value={contributor} onChange={(e) => setContributor((e.target as HTMLSelectElement).value)}>
+            {Object.entries(CONTRIBUTOR_LABEL).map(([k, l]) => <option value={k}>{l}</option>)}
+          </select>
+        </div>
+      )}
       <div class="field">
         <label>Amount invested</label>
         <input class="input num" inputMode="decimal" value={amount} onInput={(e) => setAmount((e.target as HTMLInputElement).value)} placeholder="100.00" />
@@ -619,6 +688,7 @@ function InvestmentContribution({ account, accounts, onDone }: { account: any; a
       <div class="field">
         <label>Date</label>
         <input class="input" type="date" value={date} onInput={(e) => setDate((e.target as HTMLInputElement).value)} />
+        {account.value_as_of && date < account.value_as_of && <div class="muted small">This is before the value you entered for {shortDate(account.value_as_of)}. That value stays the same; this amount moves from gain to contributions.</div>}
       </div>
       <div class="field">
         <label>Note (optional)</label>
