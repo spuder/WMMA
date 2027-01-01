@@ -179,6 +179,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 | GET | `/import-runs` | history and results |
 | GET/PUT | `/budgets` | monthly amounts per category and entity |
 | POST | `/contributions` | money into an investment from outside WMMA |
+| POST | `/shares` | share count of an investment as of a date |
 | POST | `/valuations` | asset value as of a date |
 | POST | `/accounts/:slug/opening-balance` | set or correct a SimpleFIN account's opening balance so it matches the last reported balance |
 | GET | `/reports/pnl` | P&L by entity and date range |
@@ -197,7 +198,7 @@ REST and MCP call the same service layer. All writes: journal write → `audit.l
 ## 8. MCP Server (read + write)
 
 - **Read:** `list_entities`, `list_accounts`, `search_transactions`, `get_pnl`, `get_cashflow`, `get_budget_vs_actual`, `get_net_worth`, `get_spending_by_category`, `get_review_queue`, `list_payees_missing_logos`
-- **Write:** `categorize_transaction`, `set_entity`, `split_transaction`, `create_rule`, `update_mapping`, `set_budget`, `record_valuation`, `record_transfer`, `record_contribution`, `run_simplefin_sync`, `set_payee_logo`, `fetch_logos`
+- **Write:** `categorize_transaction`, `set_entity`, `split_transaction`, `create_rule`, `update_mapping`, `set_budget`, `record_valuation`, `record_transfer`, `record_contribution`, `record_shares`, `run_simplefin_sync`, `set_payee_logo`, `fetch_logos`
 - Use the official MCP TypeScript SDK. Same Tailscale auth as REST. Every write audited with before/after.
 
 ## 9. Web UI (last)
@@ -244,7 +245,7 @@ Use small synthetic fixtures for tests (never real financial data).
 ## 12. Non-Goals for V1
 
 - Native desktop or mobile apps
-- Currencies other than USD; crypto (V2: hledger commodities with price history)
+- Currencies other than USD; crypto (V2: hledger commodities with price history). Share counts are supported, without price history (see Investments in shares)
 - Hand-editing journals
 - Multi-user households beyond the Tailscale allowlist
 - n8n integration (later, via REST)
@@ -285,6 +286,7 @@ Raised during spec review. Resolve before the milestone noted.
 - **M5 — budgets** are per entity, Expenses accounts only, stored as bounded `~ monthly from … to …` periodic transactions with virtual postings (one per entity per range, tag `wmma_budget:<entity>`); `PUT /budgets` sets an amount from a month onward.
 - **M5 — inter-entity transfers** (manual and from YNAB) post four legs: source account, `Assets:DueFrom:<Receiver>` (source entity), destination account, `Liabilities:DueTo:<Sender>` (receiving entity). Each entity's books balance and neither P&L changes. An owner draw recorded this way is a receivable, not a distribution; reclassifying to equity is left to the user/accountant.
 - **M5 — valuations** post the difference from the current balance to `Equity:Unrealized` (no balance assertion, so back-dated imports can't break the journal) and record a `balance_snapshots` row. A transfer, contribution or valuation added later with an earlier date is taken out of the next valuation, so values already entered don't move. Entries dated the same day as a valuation count as after it. Imported transactions are not adjusted for.
+- **Investments in shares:** a share is a hledger commodity (`12.5 "SPYM" @@ $1000.00`, total cost). WMMA reads share postings at cost, so the ledger balances in dollars everywhere. What they are worth is never written: it is added when balances are shown, from one overwritten price per ticker (`prices` table, refreshed about daily from Yahoo Finance), and in reports only for the current month. `kind:shares` sets a count as of a date; the difference posts in shares to `Equity:Unrealized` without a cost. The first count on an account tracked in dollars (`switched:yes`) turns its balance into the shares' cost; on an empty account the shares start at today's estimate. A purchase added later with an earlier date is taken out of the next count.
 - **Investment contributions from outside WMMA** (`kind:contribution`, `contributor:` government, employer, family, charity or other) post to `Equity:Contributions`: not income, and not a market gain.
 - **M5 — archiving** sets the entity `archived`, marks its default-entity accounts `closed` (SQLite status + `closed:<date>` tag on the directive); history and past reports are unchanged.
 - **M5 — REI Hub CSV**: columns are matched by common header names (overridable); categories go through `mappings` (source `reihub`) with Schedule E defaults; properties map to entities (`properties`), default entity `rentals` (created as `schedule_e`); a `property` tag is kept. REI Hub ranks with CSV in de-duplication, and a REI Hub record that matches an uncategorised bank entry categorises it.

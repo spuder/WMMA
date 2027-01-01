@@ -3,6 +3,7 @@
  * (--allow=view, SPEC §13.5), and talks to its JSON API.
  */
 import type { Subprocess } from "bun";
+import { unitsFromHledger, type Shares } from "../shares";
 
 export interface HledgerWebOptions {
   bin: string;
@@ -28,10 +29,34 @@ export class HledgerWebClient {
     return this.#get<string[]>("/accountnames");
   }
 
-  /** Raw hledger transactions; amounts are read with money.fromHledgerQuantity. */
-  transactions(): Promise<HledgerTransaction[]> {
-    return this.#get<HledgerTransaction[]>("/transactions");
+  /** hledger transactions, with shares valued at cost (see atCost). Amounts are read with money.fromHledgerQuantity. */
+  async transactions(): Promise<HledgerTransaction[]> {
+    return (await this.#get<HledgerTransaction[]>("/transactions")).map(atCost);
   }
+}
+
+const ZERO: HledgerQuantity = { decimalMantissa: 0, decimalPlaces: 2 };
+
+/**
+ * Express share postings in dollars: what was paid for them, or nothing when no
+ * cost was recorded. Everything that adds up `$` amounts then sees a balanced
+ * ledger; the shares themselves stay readable on `pshares`.
+ */
+export function atCost(t: HledgerTransaction): HledgerTransaction {
+  if (t.tpostings.every((p) => p.pamount.every((a) => a.acommodity === "$"))) return t;
+  return {
+    ...t,
+    tpostings: t.tpostings.map((p) => {
+      const held = p.pamount.filter((a) => a.acommodity !== "$");
+      if (held.length === 0) return p;
+      return {
+        ...p,
+        pshares: held.map((a) => ({ symbol: a.acommodity, units: unitsFromHledger(a.aquantity) })),
+        // WMMA writes total costs (@@), always on purchases.
+        pamount: p.pamount.map((a) => (a.acommodity === "$" ? a : { acommodity: "$", aquantity: a.acost?.tag === "TotalCost" && a.acost.contents.acommodity === "$" ? a.acost.contents.aquantity : ZERO })),
+      };
+    }),
+  };
 }
 
 export interface HledgerQuantity {
@@ -41,7 +66,9 @@ export interface HledgerQuantity {
 
 export interface HledgerPosting {
   paccount: string;
-  pamount: Array<{ acommodity: string; aquantity: HledgerQuantity }>;
+  pamount: Array<{ acommodity: string; aquantity: HledgerQuantity; acost?: { tag: string; contents: { acommodity: string; aquantity: HledgerQuantity } } | null }>;
+  /** Shares moved by this posting; `pamount` then holds their cost. */
+  pshares?: Shares[];
   ptags: Array<[string, string]>;
 }
 

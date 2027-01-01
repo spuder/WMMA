@@ -5,6 +5,7 @@ import type { HledgerTransaction } from "../hledger/web";
 import * as M from "../money";
 import type { Money } from "../money";
 import { accountType } from "../naming";
+import { formatShares } from "../shares";
 import { getEntity } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
 
@@ -14,7 +15,7 @@ export interface TxnView {
   payee: string;
   note: string | null;
   tags: Record<string, string>;
-  postings: Array<{ account: string; amount: string; amount_cents: number; entity: string | null }>;
+  postings: Array<{ account: string; amount: string; amount_cents: number; entity: string | null; /** Shares moved, e.g. "12.5 SPYM"; the amount is then their cost. */ shares?: string }>;
   file: string;
 }
 
@@ -33,9 +34,10 @@ function view(t: HledgerTransaction): TxnView | null {
       const pe = new Map(p.ptags).get("entity") ?? tags["entity"] ?? null;
       return p.pamount
         .filter((a) => a.acommodity === "$")
-        .map((a) => {
+        .map((a, i) => {
+          const moved = p.pshares?.[i];
           const amt = M.fromHledgerQuantity(a.aquantity);
-          return { account: p.paccount, amount: M.format(amt), amount_cents: M.toCents(amt), entity: pe };
+          return { account: p.paccount, amount: M.format(amt), amount_cents: M.toCents(amt), entity: pe, ...(moved ? { shares: `${formatShares(moved.units)} ${moved.symbol}` } : {}) };
         });
     }),
   };

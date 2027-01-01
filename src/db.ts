@@ -165,6 +165,13 @@ const MIGRATIONS: string[] = [
      as_of        TEXT NOT NULL,
      updated      TEXT NOT NULL
    );`,
+  // Latest price per ticker, overwritten daily. Worth is an estimate for display; no history is kept.
+  `CREATE TABLE prices (
+     symbol     TEXT PRIMARY KEY,
+     price      REAL NOT NULL,
+     as_of      TEXT NOT NULL,
+     fetched_at TEXT NOT NULL
+   );`,
 ];
 
 export function openDb(path: string): Database {

@@ -12,7 +12,7 @@ import { syncSimplefin } from "./services/bank-imports";
 import { createRule, listReview, resolveReview } from "./services/categorize";
 import { ServiceError, type ServiceContext } from "./services/context";
 import { listEntities } from "./services/entities";
-import { CONTRIBUTORS, recordContribution, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
+import { CONTRIBUTORS, recordContribution, recordShares, recordTransfer, recordValuation, setBudgets } from "./services/ledger";
 import { budgetReport, cashflow, netWorth, pnl, spending } from "./services/reports";
 import { accountHistory, assignRecurring, businesses, overview, recurring, statement } from "./services/insights";
 import { logoCoverage, prefetchLogos, setPayeeLogo } from "./services/logos";
@@ -22,6 +22,10 @@ import { patchTransaction, searchTransactions, splitTransaction, updateMapping }
 const date = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "YYYY-MM-DD");
 const month = z.string().regex(/^\d{4}-\d{2}$/, "YYYY-MM");
 const amount = z.string().describe('Decimal dollars, e.g. "12.34"');
+const symbol = z.string().describe("Ticker, e.g. SPYM");
+const shares = z.string().describe('Number of shares, e.g. "1.25"');
+const bought = { symbol: symbol.optional(), shares: shares.optional().describe("Shares the money bought. Required, with symbol, when the investment account is tracked in shares") };
+const boughtArgs = (a: { symbol?: string | undefined; shares?: string | undefined }) => ({ ...(a.symbol ? { symbol: a.symbol } : {}), ...(a.shares ? { shares: a.shares } : {}) });
 const entity = z.string().describe("Entity slug (see list_entities)");
 
 type Json = Record<string, unknown> | unknown[];
@@ -164,16 +168,23 @@ export function buildMcpServer(ctx: ServiceContext, actor: string): McpServer {
   tool(
     "record_transfer",
     "Record a transfer between two accounts (between entities it goes through due-to/due-from).",
-    { from: z.string().describe("Account slug"), to: z.string().describe("Account slug"), amount, date, memo: z.string().optional() },
+    { from: z.string().describe("Account slug"), to: z.string().describe("Account slug"), amount, date, memo: z.string().optional(), ...bought },
     true,
-    async (a) => (await recordTransfer(ctx, actor, { from: a.from, to: a.to, amount: a.amount, date: a.date, ...(a.memo ? { memo: a.memo } : {}) })) as unknown as Json,
+    async (a) => (await recordTransfer(ctx, actor, { from: a.from, to: a.to, amount: a.amount, date: a.date, ...boughtArgs(a), ...(a.memo ? { memo: a.memo } : {}) })) as unknown as Json,
   );
   tool(
     "record_contribution",
     "Record money put into an investment account from outside WMMA (a gift, employer or government deposit). Not income and not a market gain. Use record_transfer when the money came from a WMMA account.",
-    { account: z.string().describe("Investment account slug"), amount, date, contributor: z.enum(CONTRIBUTORS).optional().describe("Who paid it in (default other)"), memo: z.string().optional() },
+    { account: z.string().describe("Investment account slug"), amount, date, contributor: z.enum(CONTRIBUTORS).optional().describe("Who paid it in (default other)"), memo: z.string().optional(), ...bought },
     true,
-    async (a) => (await recordContribution(ctx, actor, { account: a.account, amount: a.amount, date: a.date, ...(a.contributor ? { contributor: a.contributor } : {}), ...(a.memo ? { memo: a.memo } : {}) })) as unknown as Json,
+    async (a) => (await recordContribution(ctx, actor, { account: a.account, amount: a.amount, date: a.date, ...boughtArgs(a), ...(a.contributor ? { contributor: a.contributor } : {}), ...(a.memo ? { memo: a.memo } : {}) })) as unknown as Json,
+  );
+  tool(
+    "record_shares",
+    "Set how many shares of a ticker an investment account holds as of a date. The first count switches the account from dollars to shares; its balance is then an estimate from the latest price. Use record_contribution or record_transfer, with shares, for money that bought shares.",
+    { account: z.string().describe("Investment account slug"), symbol, shares, date },
+    true,
+    async (a) => (await recordShares(ctx, actor, { account: a.account, symbol: a.symbol, shares: a.shares, date: a.date })) as unknown as Json,
   );
   tool("run_simplefin_sync", "Pull the transactions SimpleFIN currently holds (it updates from the banks about once a day). At most once every 15 minutes and 12 requests a day.", {}, true, async () => (await syncSimplefin(ctx, actor)) as unknown as Json);
 

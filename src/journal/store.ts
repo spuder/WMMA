@@ -254,6 +254,15 @@ export class JournalStore {
     return (await this.declareAccounts([{ name, ...opts }])) === 1;
   }
 
+  /** Declare a ticker as a commodity (hledger's strict check needs it). */
+  async declareSymbol(symbol: string): Promise<void> {
+    const line = `commodity 1000.00000000 "${symbol}"`;
+    return this.#serial(async () => {
+      const existing = (await readOrEmpty(this.paths.prices)) || HEADER;
+      if (!existing.split("\n").includes(line)) await atomicWrite(this.paths.prices, `${existing.replace(/\n*$/, "\n")}${line}\n`);
+    });
+  }
+
   async readBudgets(): Promise<BudgetChange[]> {
     return parseBudgets(await readOrEmpty(this.paths.budgets));
   }

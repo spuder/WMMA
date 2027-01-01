@@ -14,6 +14,7 @@ import { KIND_PREFIX, recurringPayeeKey } from "../naming";
 import { TEMPLATES } from "../templates";
 import { getEntity, listAccounts } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
+import { unrecordedGains } from "./holdings";
 import { listEntities } from "./entities";
 import { upsertRecurringRule } from "./categorize";
 import { patchTransaction } from "./transactions";
@@ -350,7 +351,8 @@ export async function accountHistory(ctx: ServiceContext, q: Scope & { from: str
   checkDay(to, "to");
   if (q.from > to) throw new ServiceError("from must not be after to");
   const periods = periodsBetween(q.from, to, interval);
-  const all = txns(await ctx.hledger.transactions());
+  const ledger = await ctx.hledger.transactions();
+  const all = txns(ledger);
   const registered = new Map(listAccounts(ctx).map((a) => [a.hledger_account, a]));
   type Row = { balance: number[]; flow: number[]; valuation: number[] };
   const rows = new Map<string, Row>();
@@ -383,6 +385,16 @@ export async function accountHistory(ctx: ServiceContext, q: Scope & { from: str
     }
   }
   close(periods.length);
+  // Shares are in the ledger at cost. Today's estimate is added to the period in progress only.
+  if (to >= (q.today ?? isoToday())) {
+    for (const [account, cents] of unrecordedGains(ctx, ledger)) {
+      const entity = registered.get(account)?.default_entity ?? null;
+      if (!keep(entity)) continue;
+      const r = row(account);
+      r.balance[periods.length - 1]! += cents;
+      r.valuation[periods.length - 1]! += cents;
+    }
+  }
   const accounts = [...rows]
     .filter(([, r]) => r.balance.some((b) => b !== 0) || r.flow.some((b) => b !== 0))
     .map(([account, r]) => {

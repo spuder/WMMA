@@ -12,6 +12,7 @@ import { createFetchHandler } from "./server";
 import ui from "../ui/index.html";
 import { syncTemplates } from "./services/entities";
 import { syncSimplefin } from "./services/bank-imports";
+import { refreshPrices } from "./services/holdings";
 import { fetchEnabled, prefetchLogos } from "./services/logos";
 import { parseAccessUrl } from "./importers/simplefin";
 import type { Database } from "bun:sqlite";
@@ -139,12 +140,23 @@ async function serve(): Promise<void> {
       }
     }
   });
+  // Checked hourly, but a price is only fetched once it is most of a day old.
+  const stopPrices = schedule("15 * * * *", config.tz, async () => {
+    try {
+      const r = await refreshPrices(ctx);
+      if (r.updated) console.log(`Share prices: updated ${r.updated}`);
+      if (r.failed.length) console.warn(`Share prices: none found for ${r.failed.join(", ")}`);
+    } catch (e) {
+      console.error("Share price update failed:", e);
+    }
+  });
   console.log(`SimpleFIN sync schedule ready: "${config.simplefinSyncCron}" (${config.tz})`);
   console.log(`WMMA listening on http://${server.hostname}:${server.port} (data: ${config.dataDir})`);
 
   const shutdown = async (sig: string) => {
     console.log(`${sig} received, shutting down`);
     stopCron();
+    stopPrices();
     await server.stop();
     await hledger.stop();
     db.close();

@@ -11,14 +11,14 @@ export interface Txn {
   payee: string;
   note: string | null;
   tags: Record<string, string>;
-  postings: Array<{ account: string; amount: string; amount_cents: number; entity: string | null }>;
+  postings: Array<{ account: string; amount: string; amount_cents: number; entity: string | null; shares?: string }>;
 }
 
 const isCat = (a: string) => /^(Income|Expenses):/.test(a);
 const isMoney = (a: string) => /^(Assets|Liabilities):/.test(a);
 
 /** The amount as seen from the user's bank/card side, and the category shown. */
-export function summarize(t: Txn): { amount: number; category: string; categoryAccount: string | null; uncategorized: boolean } {
+export function summarize(t: Txn): { amount: number; category: string; categoryAccount: string | null; uncategorized: boolean; shares: string | null } {
   const bank = t.postings.find((p) => isMoney(p.account) && !p.account.includes(":Due"));
   const cats = t.postings.filter((p) => isCat(p.account));
   const amount = bank ? bank.amount_cents : -cats.reduce((a, p) => a + p.amount_cents, 0);
@@ -30,6 +30,8 @@ export function summarize(t: Txn): { amount: number; category: string; categoryA
         ? "Valuation"
         : t.tags["kind"] === "contribution"
         ? "Contribution"
+        : t.tags["kind"] === "shares"
+        ? "Share count"
         : cats.length > 1
           ? `Split · ${cats.length}`
           : cats[0]
@@ -38,7 +40,14 @@ export function summarize(t: Txn): { amount: number; category: string; categoryA
               ? "Transfer"
               : leaf(t.postings.find((p) => p !== bank)?.account ?? "");
   const categoryAccount = t.tags["kind"] === "transfer" || t.tags["kind"] === "valuation" || cats.length !== 1 ? null : cats[0]!.account;
-  return { amount, category, categoryAccount, uncategorized };
+  const moved = t.postings.find((p) => p.shares && isMoney(p.account))?.shares;
+  return { amount, category, categoryAccount, uncategorized, shares: moved ? `${moved.startsWith("-") ? "" : "+"}${moved}` : null };
+}
+
+/** What an entry moved: dollars, or shares when it only sets a share count. */
+function Moved({ t }: { t: Txn }) {
+  const s = summarize(t);
+  return <>{t.tags["kind"] === "shares" && s.shares ? s.shares : `${s.amount > 0 ? "+" : ""}${money(s.amount)}`}</>;
 }
 
 export function TxnRow({ t, entities, onClick }: { t: Txn; entities: Array<{ slug: string; name: string; type: string; color?: string | null }>; onClick?: () => void }) {
@@ -53,14 +62,14 @@ export function TxnRow({ t, entities, onClick }: { t: Txn; entities: Array<{ slu
         <div class="meta">
           {s.uncategorized ? <span style={{ color: "var(--warn)", fontWeight: 650 }}>Needs category</span> : s.categoryAccount ? <CatName account={s.categoryAccount} label={s.category} /> : s.category}
           {t.note ? ` · ${t.note}` : ""}
+          {s.shares && t.tags["kind"] !== "shares" ? ` · ${s.shares}` : ""}
         </div>
         <div><span class="business-tag" style={entity ? businessStyle(entity, owner?.color) : { color: "var(--muted)", background: "var(--surface-2)", borderColor: "var(--line)" }}>
           {entity ? owner?.type === "personal" ? "👤" : <Icon.folder /> : "＋"} {entity ? owner?.name ?? entity : "Assign business"}
         </span></div>
       </div>
       <div class={`amount num ${s.amount > 0 ? "in" : ""}`} style={{ fontWeight: 650 }}>
-        {s.amount > 0 ? "+" : ""}
-        {money(s.amount)}
+        <Moved t={t} />
       </div>
     </div>
   );
@@ -268,7 +277,7 @@ function TxnLine({
           )}
         </CellMenu>
       ) : (
-        <span class="txn-static">{s.category}</span>
+        <span class="txn-static">{s.category}{s.shares && t.tags["kind"] !== "shares" ? ` · ${s.shares}` : ""}</span>
       )}
 
       {bank ? (
@@ -327,8 +336,7 @@ function TxnLine({
       </CellMenu>
 
       <div class={`txn-amt num ${s.amount > 0 ? "in" : ""}`}>
-        {s.amount > 0 ? "+" : ""}
-        {money(s.amount)}
+        <Moved t={t} />
       </div>
       <button
         class="txn-open"
@@ -859,7 +867,7 @@ function TxnSheet({
                   {p.account}
                   {p.entity && <span class="muted"> · {p.entity}</span>}
                 </span>
-                <span class="num">{money(p.amount_cents)}</span>
+                <span class="num">{p.shares ? `${p.shares}${p.amount_cents ? ` · ${money(p.amount_cents)}` : ""}` : money(p.amount_cents)}</span>
               </div>
             ))}
           </div>

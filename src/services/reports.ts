@@ -4,8 +4,9 @@ import { monthsBetween, effectiveAmount, nextMonth, validateMonth, type BudgetCh
 import { validateDate } from "../journal/format";
 import * as M from "../money";
 import type { Money } from "../money";
-import { getEntity } from "./accounts";
+import { getEntity, listAccounts } from "./accounts";
 import { ServiceError, type ServiceContext } from "./context";
+import { unrecordedGains } from "./holdings";
 import { categoryFilter, scopeFilter } from "./insights";
 
 export interface FlatPosting {
@@ -305,14 +306,28 @@ export async function netWorth(ctx: ServiceContext, q: { from: string; to: strin
   if (q.from > q.to) throw new ServiceError("from must not be after to");
   const months = monthsBetween(q.from, q.to);
   if (months.length > 240) throw new ServiceError("at most 240 months");
-  const postings = flatPostings(await ctx.hledger.transactions())
+  const txns = await ctx.hledger.transactions();
+  const postings = flatPostings(txns)
     .filter((p) => p.account.startsWith("Assets:") || p.account.startsWith("Liabilities:"))
     .sort((a, b) => (a.date < b.date ? -1 : 1));
   const entities = [...new Set(postings.map((p) => p.entity ?? "(none)"))].sort();
   const running = new Map<string, Money>();
   const assets = new Map<string, Money>();
+  // Shares count at cost in the past and at today's estimate from this month on.
+  const thisMonth = new Date().toISOString().slice(0, 7);
+  const gains = unrecordedGains(ctx, txns);
+  const owner = new Map(listAccounts(ctx).map((a) => [a.hledger_account, a.default_entity]));
+  let current = false;
   let i = 0;
   const series = months.map((m) => {
+    if (m >= thisMonth && !current) {
+      current = true;
+      for (const [account, cents] of gains) {
+        const e = owner.get(account) ?? "(none)";
+        running.set(e, M.add(running.get(e) ?? M.ZERO, M.cents(cents)));
+        assets.set(e, M.add(assets.get(e) ?? M.ZERO, M.cents(cents)));
+      }
+    }
     const end = nextMonth(m);
     for (; i < postings.length && postings[i]!.date.slice(0, 7) < end; i++) {
       const p = postings[i]!;

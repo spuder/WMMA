@@ -126,6 +126,7 @@ describe.skipIf(!hledgerWebBin)("REST API + MCP (M6 done-when)", () => {
         "list_entities",
         "list_payees_missing_logos",
         "record_contribution",
+        "record_shares",
         "record_transfer",
         "record_valuation",
         "run_simplefin_sync",

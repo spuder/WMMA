@@ -26,6 +26,7 @@ const USAGE = `usage:
   wmma transfer <from-slug> <to-slug> <amount> <YYYY-MM-DD> [memo]
   wmma contribution <account-slug> <amount> <YYYY-MM-DD> [government|employer|family|charity|other] [memo]
   wmma valuation <account-slug> <YYYY-MM-DD> <value>
+  wmma shares <account-slug> <TICKER> <count> <YYYY-MM-DD>   how many shares an investment holds
   wmma opening-balance <account-slug>    match SimpleFIN's last reported balance
   wmma report pnl [--entity SLUG] --from YYYY-MM-DD --to YYYY-MM-DD
   wmma report budget --entity SLUG --month YYYY-MM
@@ -162,6 +163,9 @@ export async function runCli(cmd: string, argv: string[]): Promise<number> {
     } else if (cmd === "valuation" && positionals.length === 3) {
       const [account, date, value] = positionals;
       res = await fetch(`${base}/valuations`, { method: "POST", headers, body: JSON.stringify({ account, date, value }) });
+    } else if (cmd === "shares" && positionals.length === 4) {
+      const [account, symbol, shares, date] = positionals;
+      res = await fetch(`${base}/shares`, { method: "POST", headers, body: JSON.stringify({ account, symbol, shares, date }) });
     } else if (cmd === "opening-balance" && positionals.length === 1) {
       res = await fetch(`${base}/accounts/${encodeURIComponent(positionals[0]!)}/opening-balance`, { method: "POST", headers });
     } else if (cmd === "report" && positionals[0] === "pnl") {
